@@ -29,6 +29,7 @@ PY
   exit 0
 fi
 
+./make-signing-cert.sh >/dev/null 2>&1 || echo "Couldn't create the local signing certificate; macOS may ask for Accessibility again after rebuilds."
 ./build.sh
 mkdir -p "$HOOK_DIR"
 cp hooks/claudebar-hook.sh "$HOOK_DIR/claudebar-hook.sh"

@@ -95,9 +95,31 @@ struct Limits {
     var cost: Double?             // this session's spend so far, in USD
     var context: Double?          // how full this session's context window is, 0...100
 
+    /// This session's own status line numbers, topped up from other sessions where it has none
+    /// (the VS Code extension panel and the Claude app never run a status line): plan usage is
+    /// account-wide, so a Terminal session's fresh numbers hold for every session; the context
+    /// limit comes from one on the same model.
     static func read(sessionId: String, details d: SessionDetails, now: Date = Date(),
                      dir: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/claudebar/status")) -> Limits? {
+        var l = own(sessionId: sessionId, details: d, now: now, dir: dir)
+        if l?.fiveHour == nil, l?.week == nil, let u = AccountUsage.latest(now: now, dir: dir),
+           now.timeIntervalSince(u.at) <= freshFor {
+            if l == nil { l = Limits() }
+            l?.fiveHour = u.fiveHour; l?.fiveReset = u.fiveReset
+            l?.week = u.week; l?.weekReset = u.weekReset
+        }
+        if l?.contextLimit == nil, d.contextTokens > 0,
+           let size = AccountUsage.contextLimit(model: d.model, tokens: d.contextTokens, dir: dir) {
+            if l == nil { l = Limits() }
+            l?.contextLimit = size
+        }
+        if let limit = l?.contextLimit, d.contextTokens > 0 { l?.context = Double(d.contextTokens) / Double(limit) * 100 }
+        return l
+    }
+
+    private static func own(sessionId: String, details d: SessionDetails, now: Date, dir: URL) -> Limits? {
         let url = dir.appendingPathComponent("\(sessionId).json")
+        let mine = ClaudeAccount.owns(url)   // plan usage from another account (before you switched) doesn't count
         guard let reply = d.lastReply,
               let saved = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date,
               saved > reply.addingTimeInterval(-10),   // else left over from before the session moved elsewhere
@@ -109,11 +131,10 @@ struct Limits {
            SessionDetails.baseModel(id) == SessionDetails.baseModel(d.model) {
             l.contextLimit = (w["context_window_size"] as? Int).flatMap { $0 > 0 ? $0 : nil }
         }
-        if let limit = l.contextLimit, d.contextTokens > 0 { l.context = Double(d.contextTokens) / Double(limit) * 100 }
         l.cost = ((o["cost"] as? [String: Any])?["total_cost_usd"] as? NSNumber)?.doubleValue
         // Replies bring new numbers, so they must be saved after the latest one. The file is also rewritten
         // without new numbers, so their age counts from that reply.
-        if saved >= reply, now.timeIntervalSince(reply) <= freshFor, let rl = o["rate_limits"] as? [String: Any] {
+        if mine, saved >= reply, now.timeIntervalSince(reply) <= freshFor, let rl = o["rate_limits"] as? [String: Any] {
             func window(_ key: String) -> (Double, Double)? {
                 guard let w = rl[key] as? [String: Any], let used = (w["used_percentage"] as? NSNumber)?.doubleValue,
                       let reset = (w["resets_at"] as? NSNumber)?.doubleValue, reset > now.timeIntervalSince1970 else { return nil }
@@ -229,7 +250,7 @@ enum DetailsRenderer {
         if !d.project.isEmpty { chip("PROJECT", d.project + (d.branch.isEmpty ? "" : " (\(d.branch))")) }
     }
 
-    private static func width(_ s: String, _ f: NSFont) -> CGFloat {
+    static func width(_ s: String, _ f: NSFont) -> CGFloat {
         NSAttributedString(string: s, attributes: [.font: f]).size().width
     }
 
@@ -251,7 +272,7 @@ enum DetailsRenderer {
         c.fill(CGRect(x: x, y: y, width: max(1, w * CGFloat(p)), height: h))
     }
 
-    private static func text(_ s: String, _ f: NSFont, _ col: NSColor, at p: NSPoint, maxWidth: CGFloat = .greatestFiniteMagnitude) {
+    static func text(_ s: String, _ f: NSFont, _ col: NSColor, at p: NSPoint, maxWidth: CGFloat = .greatestFiniteMagnitude) {
         let para = NSMutableParagraphStyle()
         para.lineBreakMode = .byTruncatingTail
         let a = NSAttributedString(string: s, attributes: [.font: f, .foregroundColor: col, .paragraphStyle: para])

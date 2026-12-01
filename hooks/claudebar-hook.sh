@@ -52,7 +52,19 @@ GIT
     case "$common" in /*/.git) common=${common%/.git}; project=${common##*/} ;; esac   # worktree: name the main repository
     case "$ref" in refs/heads/*) branch=${ref#refs/heads/} ;; esac                     # otherwise not on a branch
   fi
-  printf '%s\n%s\n%s\n%s\n%s\n%s\n' "$transcript" "$cwd" "$app" "$chain" "$project" "$branch" > "$meta/$sid"
+  # Line 7: the project's own slash commands and skills (names only), for the Touch Bar command list.
+  # Listed here for the same reason: the app reading the project folder could bring up a permission prompt.
+  pcmds=""
+  for root in "$cwd" "$top"; do
+    [ -n "$root" ] || continue
+    for cf in "$root"/.claude/commands/*.md; do [ -f "$cf" ] && { n=${cf##*/}; pcmds="$pcmds ${n%.md}"; }; done
+    for cf in "$root"/.claude/skills/*/SKILL.md; do [ -f "$cf" ] && { n=${cf%/SKILL.md}; pcmds="$pcmds ${n##*/}"; }; done
+    [ "$top" = "$cwd" ] && break
+  done
+  # Line 8: how Claude Code was started (cli, claude-vscode, claude-desktop...), so the Touch Bar can
+  # leave out terminal-only commands where there's no terminal (the VS Code panel, the Claude app).
+  entry=$(printf '%s' "${CLAUDE_CODE_ENTRYPOINT:-}" | tr -cd 'A-Za-z0-9._-')
+  printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$transcript" "$cwd" "$app" "$chain" "$project" "$branch" "${pcmds# }" "$entry" > "$meta/$sid"
 fi
 
 events="$HOME/.claude/claudebar/events"

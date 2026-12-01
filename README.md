@@ -123,17 +123,27 @@ What you see depends on where you're using Claude Code:
 
 ### Why can't I see my usage limits? (≖_≖ )
 
-Claude Code only shares usage limits with Touchbar Claude in Terminal, and only for Claude subscriptions, not API keys.
+Claude Code only shares usage limits with Touchbar Claude from a terminal session (Terminal, iTerm2 or VS Code's terminal), and only for Claude subscriptions, not API keys.
 
-Touchbar Claude hides them when they might be out of date, so you'll see them:
+Usage limits are per account, so once any terminal session has shared them, every session shows them, including ones in the VS Code extension panel and the Claude app. They're tagged with the account that's logged in, so after you switch accounts you never see the old account's numbers.
 
-- after Claude's first reply in a Terminal session
-- for up to 5 minutes after Claude's latest reply
-- when the Touch Bar is showing that Terminal session
-
-If they're missing, send a message in Terminal and hold the mascot again.
+Touchbar Claude hides them when they might be out of date: they show for up to 5 minutes after Claude's latest reply in a terminal session. If they're missing, send a message in a terminal session and hold the mascot again.
 
 If you use your own status line, see [Already have a status line?](#already-have-a-status-line)
+
+<br>
+
+## Pages: commands and stats (⌐■_■)
+
+Three buttons on the right of the bar switch pages:
+
+- **Mascot:** everything above.
+- **/ (commands):** every slash command you can use: Claude Code's own, your project's commands and skills, yours in `~/.claude`, and your plugins' and claude.ai-synced skills. Slide to scroll and tap one to type it into the session you're using (or the one the bar is about), which is brought forward first. It's typed without pressing Return unless you turn on **Run slash commands right away**. This needs Accessibility permission, and works in Terminal, iTerm2, VS Code's terminal and the VS Code extension panel. Terminal-only commands are left out for the extension panel and the Claude app.
+- **Stats:** who's logged in and their plan, 5-hour and weekly usage, the current session's context, and today's tokens, prompts and sessions across every session.
+
+When Claude needs you, the bar jumps back to the mascot page.
+
+On a 13-inch MacBook Pro the Touch Bar is narrower, so the page is shrunk to keep the buttons in view. To change its width: `defaults write com.touchbarclaude.app pageWidth -float 480`, then restart Touchbar Claude.
 
 <br>
 
@@ -146,6 +156,8 @@ Click the Touchbar Claude icon in the menu bar for:
 - **Keep on Touch Bar:** brings the bar back on every status change.
 - **Pop up when status changes:** brings the bar back when Claude needs you or finishes.
 - **Sound effects:** plays a sound when Claude needs you, finishes, commits, passes tests or hits an error.
+- **Run slash commands right away:** presses Return after typing a command from the / page.
+- **Only while Claude is running:** on by default. The bar, the Control Strip mascot and this icon hide a few seconds after the Claude app and every Claude Code session have quit, and come back when one starts.
 - **Cancel stretch timer:** shown only while a timer runs.
 - **Preview animation:** plays any state without a session, for example Building, Needs you, Done + flag, Tired, Stressed, Napping, Stretch break, Morning yawn, the Stretch timer prompt, each tool costume, Committed!, Oops and Several sessions.
 - **Quit Touchbar Claude**
@@ -252,6 +264,8 @@ To hear about new versions, click **Watch → Custom → Releases** at the top o
 <br>
 
 ## Credits (っ˘ω˘ς )
+
+Thanks to [@stsak19](https://github.com/stsak19) for the slash command and stats pages, usage shared across sessions and accounts, showing only while Claude is running, the 13-inch layout and stable local signing ([their fork](https://github.com/stsak19/touchbar-claude)).
 
 Thanks to [@DaliaAbb](https://github.com/DaliaAbb) for tap to start, the roaming and napping mascot, tired and stressed moods, petting, the stretch timer, the morning yawn and model and effort choices from the bar ([their fork](https://github.com/DaliaAbb/touchbar-claude)).
 
