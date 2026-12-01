@@ -188,7 +188,7 @@ Click the Touchbar Claude icon in the menu bar for:
 
 ## All the states (ﾉ◕ヮ◕)ﾉ
 
-These are renders of each state from the app's drawing code, not photos of a Touch Bar. The files are in [`screenshots/`](screenshots). For the tool costumes, reactions and buddies, use **Preview animation** from the menu bar icon.
+These are renders of each state from the app's drawing code, not photos of a Touch Bar. The files are in [`screenshots/`](screenshots). To see any of them animate, use **Preview animation** from the menu bar icon.
 
 | Feature | Screenshot |
 |---|---|
@@ -209,6 +209,18 @@ These are renders of each state from the app's drawing code, not photos of a Tou
 | Change model | ![Model picker](screenshots/15-model-picker.png) |
 | Change effort | ![Effort picker](screenshots/16-effort-picker.png) |
 | Next session (no session open) | ![Next session](screenshots/17-next-session.png) |
+| Reading files | ![Reading](screenshots/18-reading.png) |
+| Searching | ![Searching](screenshots/19-searching.png) |
+| Running a command | ![Running a command](screenshots/20-running-command.png) |
+| Thinking | ![Thinking](screenshots/21-thinking.png) |
+| Running a subagent | ![Subagent](screenshots/22-subagent.png) |
+| Committed! | ![Committed](screenshots/23-committed.png) |
+| Tests passed! | ![Tests passed](screenshots/24-tests-passed.png) |
+| Oops | ![Oops](screenshots/25-oops.png) |
+| Several sessions: buddies | ![Buddies](screenshots/26-buddies.png) |
+| A buddy on the main stage | ![Buddy on stage](screenshots/27-buddy-on-stage.png) |
+| / commands page | ![Commands](screenshots/28-commands.png) |
+| Stats page | ![Stats](screenshots/29-stats.png) |
 
 <br>
 
