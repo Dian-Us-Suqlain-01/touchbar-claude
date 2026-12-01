@@ -127,6 +127,7 @@ final class StatusModel {
         live = sessions.filter { Self.hostApp(of: $0.id) != nil }
         events = Self.readEvents(for: sessions)
         playSounds()
+        followFocus()
         let couldJump = canJump
         canJump = !live.isEmpty
         if canJump != couldJump { wake() }          // a session started or ended
@@ -390,6 +391,58 @@ final class StatusModel {
         let u = AccountUsage.latest()
         usageCache = (now, u)
         return u
+    }
+
+    // MARK: Following the window you're in
+
+    /// Make the session in the window you switch to the big mascot.
+    static var followsFocus: Bool {
+        get { UserDefaults.standard.object(forKey: "followFocus") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "followFocus") }
+    }
+    private var lastFocus = ""
+    private var askingTTY = false
+
+    /// Checks, each poll, which window is in front. Only when that changes does it work out which
+    /// session lives there (from the window title in an editor, or the selected tab's tty in Terminal
+    /// or iTerm2) and swaps it in. Windows without a session leave the big mascot alone.
+    private func followFocus() {
+        guard Self.followsFocus, live.count > 1, let front = NSWorkspace.shared.frontmostApplication,
+              front.processIdentifier != getpid(), let bundle = front.bundleIdentifier else { return }
+        let here = live.filter { Self.hostApp(of: $0.id)?.processIdentifier == front.processIdentifier }
+        guard !here.isEmpty else { return }
+        let title = EditorWindows.focusedTitle(front.processIdentifier) ?? ""
+        let key = "\(front.processIdentifier)|\(title)"
+        guard key != lastFocus else { return }
+        lastFocus = key
+        if EditorWindows.isEditor(bundle) {
+            let parts = EditorWindows.titleParts(title)
+            // The most specific match: the session's own folder beats its project, which beats a folder above it.
+            let scored = here.compactMap { s -> (Session, Int)? in
+                let m = Self.metaLines(s.id)
+                let names = EditorWindows.names(project: m.count > 4 ? m[4] : "", cwd: m.count > 1 ? m[1] : "")
+                return names.firstIndex(where: parts.contains).map { (s, $0) }
+            }
+            guard let best = scored.map(\.1).min() else { return }
+            let matches = scored.filter { $0.1 == best }.map(\.0)
+            if matches.contains(where: { $0.id == mainId }) { return }   // already showing one from this window
+            pick(matches.max { $0.updated < $1.updated }?.id)
+        } else if TerminalTyper.canFocus(bundle), !askingTTY {
+            askingTTY = true
+            TerminalTyper.selectedTTY(in: bundle) { [weak self] tty in
+                guard let self else { return }
+                self.askingTTY = false
+                guard let tty else { return }
+                self.pick(here.first { Self.claudePid(of: $0.id).flatMap(TerminalTyper.tty(of:)) == tty }?.id)
+            }
+        }
+    }
+
+    private func pick(_ sid: String?) {
+        guard let sid, sid != pinned else { return }
+        pinned = sid
+        lastPoll = 0
+        wake()
     }
 
     /// A tap on a buddy: bring its session forward.
@@ -1339,6 +1392,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         let sound = menu.addItem(withTitle: "Sound effects", action: #selector(toggleSound(_:)), keyEquivalent: "")
         sound.target = self
         sound.state = SoundFX.enabled ? .on : .off
+        let follow = menu.addItem(withTitle: "Follow the window you're in", action: #selector(toggleFollow(_:)), keyEquivalent: "")
+        follow.target = self
+        follow.state = StatusModel.followsFocus ? .on : .off
         let run = menu.addItem(withTitle: "Run slash commands right away", action: #selector(toggleRun(_:)), keyEquivalent: "")
         run.target = self
         run.state = runCommands ? .on : .off
@@ -1390,6 +1446,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         stretchItem.isHidden = !model.stretchRunning
         let s = model.scene()
         statusLine.title = "\(s.title.trimmingCharacters(in: CharacterSet(charactersIn: "."))) — \(s.subtitle)"
+    }
+
+    @objc private func toggleFollow(_ sender: NSMenuItem) {
+        StatusModel.followsFocus.toggle()
+        sender.state = StatusModel.followsFocus ? .on : .off
     }
 
     @objc private func toggleRun(_ sender: NSMenuItem) {

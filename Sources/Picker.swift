@@ -177,6 +177,24 @@ enum TerminalTyper {
         do { try p.run() } catch { done(false) }
     }
 
+    /// The tty of the tab you're looking at in Terminal or iTerm2 (nil if it can't be asked).
+    static func selectedTTY(in bundle: String, done: @escaping (String?) -> Void) {
+        let script = bundle == "com.apple.Terminal"
+            ? "tell application \"Terminal\" to get tty of selected tab of front window"
+            : "tell application \"iTerm2\" to get tty of current session of current window"
+        let p = Process(), out = Pipe()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        p.arguments = ["-e", script]
+        p.standardOutput = out
+        p.standardError = Pipe()
+        p.terminationHandler = { p in
+            let s = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            DispatchQueue.main.async { done(p.terminationStatus == 0 && s.hasPrefix("/dev/") ? s : nil) }
+        }
+        do { try p.run() } catch { done(nil) }
+    }
+
     /// The terminal device a process is attached to, e.g. "/dev/ttys003".
     static func tty(of pid: pid_t) -> String? {
         var info = kinfo_proc()
@@ -244,6 +262,22 @@ enum EditorWindows {
         return out
     }
 
+    /// Titles look like "file.swift — project" or "project (Workspace) — profile": the whole parts.
+    static func titleParts(_ title: String) -> [String] {
+        title.components(separatedBy: " — ").flatMap { $0.components(separatedBy: " - ") }
+            .map { $0.replacingOccurrences(of: " (Workspace)", with: "").trimmingCharacters(in: .whitespaces) }
+    }
+
+    /// The title of an app's focused window (needs Accessibility; nil without it).
+    static func focusedTitle(_ pid: pid_t) -> String? {
+        guard AXIsProcessTrusted() else { return nil }
+        var w: CFTypeRef?, t: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute as CFString, &w) == .success,
+              let win = w, CFGetTypeID(win) == AXUIElementGetTypeID() else { return nil }
+        AXUIElementCopyAttributeValue(win as! AXUIElement, kAXTitleAttribute as CFString, &t)
+        return t as? String
+    }
+
     @discardableResult
     static func raise(_ app: NSRunningApplication, matching names: [String]) -> Bool {
         guard AXIsProcessTrusted() else {
@@ -262,8 +296,7 @@ enum EditorWindows {
         let titled: [(AXUIElement, [String])] = windows.map { w in
             var t: CFTypeRef?
             AXUIElementCopyAttributeValue(w, kAXTitleAttribute as CFString, &t)
-            let parts = (t as? String ?? "").components(separatedBy: " — ").flatMap { $0.components(separatedBy: " - ") }
-            return (w, parts.map { $0.replacingOccurrences(of: " (Workspace)", with: "").trimmingCharacters(in: .whitespaces) })
+            return (w, titleParts(t as? String ?? ""))
         }
         for name in names {
             guard let (w, _) = titled.first(where: { $0.1.contains(name) }) else { continue }

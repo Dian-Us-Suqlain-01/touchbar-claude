@@ -59,7 +59,7 @@ With more than one Claude session open, the big mascot shows the one that matter
 
 Each running session has its own colour: the first is Claude orange, then blue, green, purple, pink and yellow. To see which terminal is which, look at the bottom of Claude Code in Terminal: the status line shows a dot in that session's colour, like **● blue**. (If you use your own status line, see [Already have a status line?](#already-have-a-status-line).)
 
-Tap the big mascot or a buddy to jump to that session. Tapping a buddy also makes it the big mascot: it stays there, showing its own status, until it ends, stepping aside only while another session needs you. In Terminal and iTerm2 it brings forward that session's own window and tab; macOS asks for permission the first time. In VS Code (and Cursor, Windsurf, VSCodium) it switches to the window that has that session's project open, even on another Space or in full screen; this needs Accessibility permission (System Settings → Privacy & Security → Accessibility). If a tap doesn't switch windows after you allowed it, remove Touchbar Claude from that list with − and tap a buddy again to be asked afresh. Other apps, like the Claude app, come to the front as a whole.
+Tap the big mascot or a buddy to jump to that session. Tapping a buddy also makes it the big mascot: it stays there, showing its own status, until it ends, stepping aside only while another session needs you. Switching to a window works the same way: when you move to a VS Code, Terminal or iTerm2 window with a Claude session, that session becomes the big mascot (turn this off with **Follow the window you're in** in the menu). In Terminal and iTerm2 it brings forward that session's own window and tab; macOS asks for permission the first time. In VS Code (and Cursor, Windsurf, VSCodium) it switches to the window that has that session's project open, even on another Space or in full screen; this needs Accessibility permission (System Settings → Privacy & Security → Accessibility). If a tap doesn't switch windows after you allowed it, remove Touchbar Claude from that list with − and tap a buddy again to be asked afresh. Other apps, like the Claude app, come to the front as a whole.
 
 #### Sound effects
 
@@ -156,6 +156,7 @@ Click the Touchbar Claude icon in the menu bar for:
 - **Keep on Touch Bar:** brings the bar back on every status change.
 - **Pop up when status changes:** brings the bar back when Claude needs you or finishes.
 - **Sound effects:** plays a sound when Claude needs you, finishes, commits, passes tests or hits an error.
+- **Follow the window you're in:** on by default. Switching to a window with a Claude session makes it the big mascot.
 - **Run slash commands right away:** presses Return after typing a command from the / page.
 - **Only while Claude is running:** on by default. The bar, the Control Strip mascot and this icon hide a few seconds after the Claude app and every Claude Code session have quit, and come back when one starts.
 - **Cancel stretch timer:** shown only while a timer runs.
