@@ -92,6 +92,8 @@ struct Limits {
     var fiveHour: Double?, fiveReset: Double?
     var week: Double?, weekReset: Double?
     var contextLimit: Int?
+    var cost: Double?             // this session's spend so far, in USD
+    var context: Double?          // how full this session's context window is, 0...100
 
     static func read(sessionId: String, details d: SessionDetails, now: Date = Date(),
                      dir: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/claudebar/status")) -> Limits? {
@@ -107,6 +109,8 @@ struct Limits {
            SessionDetails.baseModel(id) == SessionDetails.baseModel(d.model) {
             l.contextLimit = (w["context_window_size"] as? Int).flatMap { $0 > 0 ? $0 : nil }
         }
+        if let limit = l.contextLimit, d.contextTokens > 0 { l.context = Double(d.contextTokens) / Double(limit) * 100 }
+        l.cost = ((o["cost"] as? [String: Any])?["total_cost_usd"] as? NSNumber)?.doubleValue
         // Replies bring new numbers, so they must be saved after the latest one. The file is also rewritten
         // without new numbers, so their age counts from that reply.
         if saved >= reply, now.timeIntervalSince(reply) <= freshFor, let rl = o["rate_limits"] as? [String: Any] {
@@ -122,9 +126,59 @@ struct Limits {
     }
 }
 
+/// Why the mascot looks tired (context nearly full) or stressed (a plan limit nearly used up).
+struct Warning {
+    static let threshold = 80.0   // percent
+
+    var health: Health
+    var text: String              // shown when idle
+    var short: String             // added to the subtitle while working
+
+    /// A plan limit comes first: it stops everything, a full context only needs /compact.
+    /// `context` is nil when there's no running session to warn about.
+    static func from(_ l: Limits, context: Double?) -> Warning? {
+        let now = Date().timeIntervalSince1970
+        let plan = [("5h limit", l.fiveHour, l.fiveReset), ("weekly limit", l.week, l.weekReset)]
+        let hit = plan.compactMap { name, used, reset -> (String, Double, Double?)? in
+            // A limit whose reset time has passed is old data.
+            guard let used, used >= threshold, (reset ?? .infinity) > now else { return nil }
+            return (name, used, reset)
+        }.max { $0.1 < $1.1 }
+        if let (name, used, reset) = hit {
+            let short = "\(name) \(Int(used.rounded()))%"
+            var text = short.prefix(1).uppercased() + short.dropFirst() + " used"
+            if let reset { text += " · resets in " + DetailsRenderer.resetIn(reset) }
+            return Warning(health: .stressed, text: text, short: short)
+        }
+        if let context, context >= threshold {
+            let short = "context \(Int(context.rounded()))%"
+            return Warning(health: .tired, text: "Context \(Int(context.rounded()))% full · try /compact", short: short)
+        }
+        return nil
+    }
+}
+
 enum DetailsRenderer {
     private static let labelFont = NSFont.systemFont(ofSize: 9, weight: .semibold)
     private static let valueFont = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
+
+    static let modelChipEnd: CGFloat = 162      // where the tappable areas end
+    static let nextChipEnd: CGFloat = 260
+
+    static func drawNotice(bounds: CGRect, _ s: String) {
+        text(s, NSFont.systemFont(ofSize: 12, weight: .medium), .white, at: NSPoint(x: bounds.minX + 54, y: bounds.midY - 8))
+    }
+
+    /// With no session running: what the next one will start with.
+    static func drawNext(_ c: CGContext, bounds: CGRect) {
+        let x = bounds.minX + 54
+        text("NEXT SESSION ▾", labelFont, NSColor(white: 1, alpha: 0.45), at: NSPoint(x: x, y: bounds.minY + 1))
+        let model = Choice.model.next.map(Choice.title) ?? "Default model"
+        let effort = Choice.effort.next.map { Choice.title($0) + " effort" } ?? "default effort"
+        text(model + " · " + effort, valueFont, .white, at: NSPoint(x: x, y: bounds.minY + 13))
+        text("Tap here to start Claude", NSFont.systemFont(ofSize: 12), NSColor(white: 1, alpha: 0.6),
+             at: NSPoint(x: bounds.minX + nextChipEnd + 20, y: bounds.midY - 8))
+    }
 
     static func draw(_ c: CGContext, bounds: CGRect, details d: SessionDetails?, limits l: Limits?) {
         var x = bounds.minX + 54
@@ -153,7 +207,7 @@ enum DetailsRenderer {
             x += min(room, ceil(max(width(label, labelFont), vx - x + width(value, valueFont))))
         }
 
-        if !d.model.isEmpty { chip(d.effort.isEmpty ? "MODEL" : "MODEL · \(d.effort.uppercased())", d.modelName, maxWidth: 110) }
+        if !d.model.isEmpty { chip(d.effort.isEmpty ? "MODEL ▾" : "MODEL · \(d.effort.uppercased()) ▾", d.modelName, maxWidth: 110) }
         if d.contextTokens > 0 {
             if let limit = l?.contextLimit {
                 chip("CONTEXT", "\(compactTokens(d.contextTokens))/\(compactTokens(limit))",
@@ -170,6 +224,8 @@ enum DetailsRenderer {
         }
         if let used = l?.fiveHour, let reset = l?.fiveReset { limit("5 HOURS", used, reset, joined: false) }
         if let used = l?.week, let reset = l?.weekReset { limit("WEEK", used, reset, joined: l?.fiveHour != nil) }
+        // No plan usage (e.g. API billing): show what the session has cost instead.
+        if l?.fiveHour == nil, l?.week == nil, let cost = l?.cost { chip("COST", String(format: "$%.2f", cost)) }
         if !d.project.isEmpty { chip("PROJECT", d.project + (d.branch.isEmpty ? "" : " (\(d.branch))")) }
     }
 
@@ -177,7 +233,7 @@ enum DetailsRenderer {
         NSAttributedString(string: s, attributes: [.font: f]).size().width
     }
 
-    private static func resetIn(_ epoch: Double) -> String {
+    static func resetIn(_ epoch: Double) -> String {
         let m = Int(max(0, epoch - Date().timeIntervalSince1970) / 60)
         if m >= 24 * 60 { return "\(m / 1440)d\(m % 1440 / 60)h" }
         return m >= 60 ? "\(m / 60)h\(m % 60)m" : "\(m)m"
