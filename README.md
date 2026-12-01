@@ -59,7 +59,7 @@ With more than one Claude session open, the big mascot shows the one that matter
 
 Each running session has its own colour: the first is Claude orange, then blue, green, purple, pink and yellow. To see which terminal is which, look at the bottom of Claude Code in Terminal: the status line shows a dot in that session's colour, like **● blue**. (If you use your own status line, see [Already have a status line?](#already-have-a-status-line).)
 
-Tap the big mascot or a buddy to jump to that session. In Terminal and iTerm2 it brings forward that session's own window and tab; macOS asks for permission the first time. In VS Code (and Cursor, Windsurf, VSCodium) it brings forward the window for that session's project, found by its title; this needs Accessibility permission (System Settings → Privacy & Security → Accessibility). Other apps, like the Claude app, come to the front as a whole.
+Tap the big mascot or a buddy to jump to that session. In Terminal and iTerm2 it brings forward that session's own window and tab; macOS asks for permission the first time. In VS Code (and Cursor, Windsurf, VSCodium) it switches to the window that has that session's project open, even on another Space or in full screen; this needs Accessibility permission (System Settings → Privacy & Security → Accessibility). If a tap doesn't switch windows after you allowed it, remove Touchbar Claude from that list with − and tap a buddy again to be asked afresh. Other apps, like the Claude app, come to the front as a whole.
 
 #### Sound effects
 

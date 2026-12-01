@@ -405,9 +405,15 @@ final class StatusModel {
         }
         guard EditorWindows.isEditor(bundle) else { activate(); return }
         let lines = Self.metaLines(sid)
-        EditorWindows.raise(app, matching: EditorWindows.names(project: lines.count > 4 ? lines[4] : "",
-                                                               cwd: lines.count > 1 ? lines[1] : ""))
-        activate()
+        let cwd = lines.count > 1 ? lines[1] : ""
+        if EditorWindows.raise(app, matching: EditorWindows.names(project: lines.count > 4 ? lines[4] : "", cwd: cwd)) {
+            activate()
+        } else if let window = EditorWindows.openWindow(for: cwd, bundle: bundle), let appURL = app.bundleURL {
+            // On another Space or full screen: the editor switches to the window that has it open.
+            NSWorkspace.shared.open([window], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration())
+        } else {
+            activate()
+        }
         // Not the Claude Code extension's "open session" link: it opens in whichever window is
         // in front, and a window that doesn't hold the conversation resumes it as a second copy.
     }

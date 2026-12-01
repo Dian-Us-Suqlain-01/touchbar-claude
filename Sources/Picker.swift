@@ -198,6 +198,37 @@ enum EditorWindows {
 
     static func isEditor(_ bundle: String) -> Bool { schemes[bundle] != nil }
 
+    /// Each editor's settings folder name under ~/Library/Application Support.
+    private static let supportFolders = ["com.microsoft.VSCode": "Code", "com.microsoft.VSCodeInsiders": "Code - Insiders",
+                                         "com.todesktop.230313mzl4w4u92": "Cursor", "com.exafunction.windsurf": "Windsurf",
+                                         "com.vscodium": "VSCodium"]
+
+    /// The open window holding `cwd`: the folder (or workspace file) of the window whose folder is
+    /// `cwd` or the closest one above it, from the editor's own list of open windows. Asking the editor
+    /// to open it switches to that window, even on another Space or in full screen, where the
+    /// Accessibility API can't see it; it's only ever a folder already open, so no new window appears.
+    static func openWindow(for cwd: String, bundle: String) -> URL? {
+        guard let folder = supportFolders[bundle], !cwd.isEmpty else { return nil }
+        let storage = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/\(folder)/User/globalStorage/storage.json")
+        guard let data = try? Data(contentsOf: storage),
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let state = o["windowsState"] as? [String: Any] else { return nil }
+        let windows = (state["openedWindows"] as? [[String: Any]] ?? []) + [state["lastActiveWindow"] as? [String: Any] ?? [:]]
+        var best: (url: URL, depth: Int)?
+        for w in windows {
+            // A folder window, or a multi-root workspace (matched by the folder its file is in).
+            let folderURL = (w["folder"] as? String).flatMap(URL.init(string:))
+            let workspace = ((w["workspace"] as? [String: Any])?["configPath"] as? String).flatMap(URL.init(string:))
+            guard let open = folderURL ?? workspace, open.isFileURL else { continue }
+            let root = (folderURL ?? open.deletingLastPathComponent()).standardizedFileURL.path
+            guard cwd == root || cwd.hasPrefix(root + "/") else { continue }
+            let depth = root.split(separator: "/").count
+            if best == nil || depth > best!.depth { best = (open, depth) }
+        }
+        return best?.url
+    }
+
     /// Folder names a window title might show, most specific first: the session's folder,
     /// its git project, then the folders above it (the window may have a parent folder open).
     static func names(project: String, cwd: String) -> [String] {
@@ -278,3 +309,4 @@ enum StretchPrompt {
         return nil
     }
 }
+
