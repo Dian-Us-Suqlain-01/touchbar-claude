@@ -79,6 +79,7 @@ struct Scene {
     var reaction: Reaction?          // while working: a commit, passing tests or a failed tool
     var buddies: [Buddy] = []        // the other running sessions
     var color = 0                    // the session's colour (SessionColor index)
+    var pinned = false               // locked on the main stage: shows a pin badge
 }
 
 // MARK: - Geometry & palette
@@ -602,6 +603,7 @@ enum Renderer {
             drawText(scene, x: bounds.minX + 8 + 22 * s0 + 206 * s0 + 10, maxX: bounds.maxX - 6 - buddyArea, bounds: bounds)
         }
         if !compact { drawBuddies(c, bounds: bounds, scene.buddies) }
+        if !compact && scene.pinned { drawPinBadge(c, at: CGPoint(x: bounds.minX + 2, y: bounds.minY + 2)) }
 
         c.saveGState()
         c.clip(to: bounds)
@@ -1263,6 +1265,23 @@ enum Renderer {
                 c.fill(CGRect(x: x - 2.5, y: y - 2.5, width: 5, height: 5))
             }
         }
+    }
+
+    /// The left end of the bar, where the big mascot stands: holding here unpins it.
+    static let mascotZone: CGFloat = 70
+
+    /// A little pixel pushpin: red head, silver needle (in points, top-left at `p`).
+    private static func drawPinBadge(_ c: CGContext, at p: CGPoint) {
+        let u: CGFloat = 1.5
+        let head = [".###.", "#####", "#####", ".###.", "#####"]
+        c.setFillColor(rgb(0xE8665C))
+        for (r, row) in head.enumerated() {
+            for (col, ch) in row.enumerated() where ch == "#" {
+                c.fill(CGRect(x: p.x + CGFloat(col) * u, y: p.y + CGFloat(r) * u, width: u + 0.1, height: u + 0.1))
+            }
+        }
+        c.setFillColor(C.steel)
+        c.fill(CGRect(x: p.x + 2 * u, y: p.y + 5 * u, width: u, height: 4 * u))
     }
 
     // MARK: Buddies (other running sessions)

@@ -106,6 +106,8 @@ final class StatusModel {
     /// The session you picked by tapping its buddy: it stays the big mascot until it ends, giving way
     /// only while another session needs you.
     private var pinned: String?
+    /// Pinned by holding its buddy: switching windows and tapping other buddies leave it on stage.
+    private(set) var locked = false
     private var pinnedSession: Session? {
         guard let p = pinned else { return nil }
         return live.first { $0.id == p }
@@ -407,7 +409,7 @@ final class StatusModel {
     /// session lives there (from the window title in an editor, or the selected tab's tty in Terminal
     /// or iTerm2) and swaps it in. Windows without a session leave the big mascot alone.
     private func followFocus() {
-        guard Self.followsFocus, live.count > 1, let front = NSWorkspace.shared.frontmostApplication,
+        guard Self.followsFocus, !locked, live.count > 1, let front = NSWorkspace.shared.frontmostApplication,
               front.processIdentifier != getpid(), let bundle = front.bundleIdentifier else { return }
         let here = live.filter { Self.hostApp(of: $0.id)?.processIdentifier == front.processIdentifier }
         guard !here.isEmpty else { return }
@@ -438,6 +440,29 @@ final class StatusModel {
         }
     }
 
+    /// Holding a buddy: lock it on the main stage.
+    func pin(_ sid: String) {
+        guard live.contains(where: { $0.id == sid }) else { return }
+        pinned = sid
+        locked = true
+        lastPoll = 0
+        wake()
+    }
+
+    /// More than one session running, so there's something to pin against.
+    var canPin: Bool { live.count > 1 }
+
+    /// Holding the big mascot: pin the session it's showing, or unpin it if it already is.
+    func togglePinMain() {
+        if locked { unpin() } else if let id = mainId { pin(id) }
+    }
+
+    func unpin() {
+        locked = false
+        lastFocus = ""                 // follow the window you're in again straight away
+        wake()
+    }
+
     private func pick(_ sid: String?) {
         guard let sid, sid != pinned else { return }
         pinned = sid
@@ -447,8 +472,10 @@ final class StatusModel {
 
     /// A tap on a buddy: bring its session forward.
     func jump(to sid: String) {
-        pinned = sid
-        lastPoll = 0                   // swap it in on the next frame
+        if !locked {                   // a pinned session keeps the stage
+            pinned = sid
+            lastPoll = 0               // swap it in on the next frame
+        }
         wake()
         bringForward(sid)
     }
@@ -540,7 +567,7 @@ final class StatusModel {
     }
 
     private func computeMood() -> Mood {
-        if pinned != nil, pinnedSession == nil { pinned = nil }   // that session has ended
+        if pinned != nil, pinnedSession == nil { pinned = nil; locked = false }   // that session has ended
         if let p = pinnedSession, !waiting.contains(where: { $0.id != p.id }) { return sessionMood(p) }
         if !waiting.isEmpty { return .waiting }
         if !working.isEmpty { return .working }
@@ -703,7 +730,10 @@ final class StatusModel {
     func scene() -> Scene {
         var s = moodScene()
         if !s.roaming { s.buddies = buddies() }
-        if preview == nil { s.color = color(of: mainId) }
+        if preview == nil {
+            s.color = color(of: mainId)
+            s.pinned = locked && mainId == pinned
+        }
         // Stays put (no strolling) while a prompt, a timer or the end-of-timer stretch is on screen.
         if s.mood == .idle && (stretchEnds != nil || stretchOffer != nil || moment?.kind == .stretch) { s.still = true }
         if let start = napStart {
@@ -981,6 +1011,17 @@ final class MascotView: NSView {
         swallowTap = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.swallowTap = false }
         model.wake()
+        let x = g.location(in: self).x
+        if !compact && !showingDetails {
+            if let sid = Renderer.buddy(at: x) {               // hold a buddy: pin it to the main stage
+                if !sid.isEmpty { model.pin(sid) }
+                return
+            }
+            if model.canPin && x < Renderer.mascotZone {       // hold the big mascot: pin or unpin it
+                model.togglePinMain()
+                return
+            }
+        }
         onLongPress?()
     }
 

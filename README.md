@@ -72,6 +72,7 @@ With more than one Claude session open:
 - **A colour per session.** The first is Claude orange, then blue, green, purple, pink and yellow. To see which terminal is which, look at the bottom of Claude Code: the status line shows a dot in that session's colour, like **● blue**. (Terminal sessions only, since the VS Code extension panel and the Claude app don't run a status line. If you use your own status line, see [Already have a status line?](#already-have-a-status-line).)
 - **Tap a buddy** to jump to that session and make it the big mascot. It stays there until it ends, stepping aside only while another session needs you.
 - **Or just switch windows.** Move to a VS Code, Terminal or iTerm2 window with a Claude session and that session becomes the big mascot. Turn this off with **Follow the window you're in** in the menu.
+- **Hold a buddy to pin it.** A pinned session stays on the main stage, with a little red pin in the corner, whichever window you switch to or buddy you tap. Holding the big mascot pins the session it's showing, and holding it again unpins; holding another buddy moves the pin. The pin clears when that session ends, and a session that needs you still takes the stage until you've answered.
 
 Where a tap takes you:
 
@@ -117,7 +118,8 @@ Off by default. Turn them on from the menu bar icon → **Sound effects**. They 
 - **Tap** the bar to jump back to your Claude session.
 - **No session running?** The mascot wanders along the bar on its own. Tap once to see **Tap to start Claude**, then tap again to open Terminal and start `claude` in your home folder.
 - **Pet** the mascot by dragging a finger back and forth over it while it isn't busy: it smiles, puts on a bow and jumps for joy.
-- **Hold** the mascot to see details about the session: model and effort, context, plan usage, cost and project.
+- **Hold** the bar to see details about the session: model and effort, context, plan usage, cost and project. With more than one session running, holding the mascot itself pins or unpins it instead, so hold the text for details.
+- **Hold a buddy** to pin it to the main stage (see Several sessions above).
 - **Change model or effort:** in that view, tap **MODEL**, choose **Model** or **Effort**, then tap an option. The app types `/model` or `/effort` into the session's Terminal tab (Terminal only, and only while Claude is idle). Claude Code also saves the choice as your default. With no session running, the choice applies to sessions you start from the bar.
 
 <br>
