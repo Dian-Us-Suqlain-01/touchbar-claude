@@ -123,6 +123,60 @@ enum TerminalTyper {
         do { try p.run() } catch { done("Couldn't type into Terminal") }
     }
 
+    static func canFocus(_ bundle: String) -> Bool { ["com.apple.Terminal", "com.googlecode.iterm2"].contains(bundle) }
+
+    /// Brings the Terminal or iTerm2 tab on `tty` to the front. `done(false)` if it couldn't.
+    static func focus(tty: String, in bundle: String, done: @escaping (Bool) -> Void) {
+        let terminal = """
+        on run argv
+            tell application "Terminal"
+                repeat with w in windows
+                    repeat with t in tabs of w
+                        if tty of t is (item 1 of argv) then
+                            set selected of t to true
+                            set index of w to 1
+                            activate
+                            return "ok"
+                        end if
+                    end repeat
+                end repeat
+            end tell
+            return "missing"
+        end run
+        """
+        let iterm = """
+        on run argv
+            tell application "iTerm2"
+                repeat with w in windows
+                    repeat with t in tabs of w
+                        repeat with s in sessions of t
+                            if tty of s is (item 1 of argv) then
+                                select w
+                                tell t to select
+                                tell s to select
+                                activate
+                                return "ok"
+                            end if
+                        end repeat
+                    end repeat
+                end repeat
+            end tell
+            return "missing"
+        end run
+        """
+        let p = Process(), out = Pipe()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        p.arguments = ["-e", bundle == "com.apple.Terminal" ? terminal : iterm, tty]
+        p.standardOutput = out
+        p.standardError = Pipe()
+        p.terminationHandler = { p in
+            let said = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            let ok = p.terminationStatus == 0 && said.hasPrefix("ok")
+            DispatchQueue.main.async { done(ok) }
+        }
+        do { try p.run() } catch { done(false) }
+    }
+
     /// The terminal device a process is attached to, e.g. "/dev/ttys003".
     static func tty(of pid: pid_t) -> String? {
         var info = kinfo_proc()
@@ -131,6 +185,62 @@ enum TerminalTyper {
         guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0, info.kp_eproc.e_tdev != -1,
               let name = devname(info.kp_eproc.e_tdev, S_IFCHR) else { return nil }
         return "/dev/" + String(cString: name)
+    }
+}
+
+/// VS Code and its relatives: finds the window for a session's project by its title (needs
+/// Accessibility permission, asked for once) so a tap brings forward the right one.
+enum EditorWindows {
+    private static let schemes = ["com.microsoft.VSCode": "vscode", "com.microsoft.VSCodeInsiders": "vscode-insiders",
+                                  "com.todesktop.230313mzl4w4u92": "cursor", "com.exafunction.windsurf": "windsurf",
+                                  "com.vscodium": "vscodium"]
+    private static var asked = false
+
+    static func isEditor(_ bundle: String) -> Bool { schemes[bundle] != nil }
+
+    /// Folder names a window title might show, most specific first: the session's folder,
+    /// its git project, then the folders above it (the window may have a parent folder open).
+    static func names(project: String, cwd: String) -> [String] {
+        var parts = (cwd as NSString).pathComponents.filter { $0 != "/" }
+        let home = (NSHomeDirectory() as NSString).pathComponents.filter { $0 != "/" }
+        if parts.starts(with: home) { parts.removeFirst(home.count) }
+        var out: [String] = []
+        for (i, name) in parts.reversed().enumerated() {
+            out.append(name)
+            if i == 0, !project.isEmpty { out.append(project) }
+        }
+        if out.isEmpty, !project.isEmpty { out.append(project) }
+        return out
+    }
+
+    @discardableResult
+    static func raise(_ app: NSRunningApplication, matching names: [String]) -> Bool {
+        guard AXIsProcessTrusted() else {
+            if !asked {
+                asked = true
+                let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+                _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
+            }
+            return false
+        }
+        let ax = AXUIElementCreateApplication(app.processIdentifier)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(ax, kAXWindowsAttribute as CFString, &value) == .success,
+              let windows = value as? [AXUIElement] else { return false }
+        // Titles look like "file.swift — project" or "project (Workspace) — profile": compare whole parts.
+        let titled: [(AXUIElement, [String])] = windows.map { w in
+            var t: CFTypeRef?
+            AXUIElementCopyAttributeValue(w, kAXTitleAttribute as CFString, &t)
+            let parts = (t as? String ?? "").components(separatedBy: " — ").flatMap { $0.components(separatedBy: " - ") }
+            return (w, parts.map { $0.replacingOccurrences(of: " (Workspace)", with: "").trimmingCharacters(in: .whitespaces) })
+        }
+        for name in names {
+            guard let (w, _) = titled.first(where: { $0.1.contains(name) }) else { continue }
+            AXUIElementSetAttributeValue(w, kAXMainAttribute as CFString, kCFBooleanTrue)
+            AXUIElementPerformAction(w, kAXRaiseAction as CFString)
+            return true
+        }
+        return false
     }
 }
 

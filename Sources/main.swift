@@ -90,6 +90,21 @@ final class StatusModel {
     var offeringStretch: Bool { stretchOffer != nil }
     var stretchRunning: Bool { stretchEnds != nil }
     var onMoodChange: ((Mood) -> Void)?
+    /// Sessions whose process is still running.
+    private var live: [Session] = []
+    /// The latest reaction-worthy moment per session (from the hook's events folder), and the
+    /// states and moments already heard, so each one plays its sound once.
+    private var events: [String: (kind: ReactionKind, at: Double)] = [:]
+    private var heardStates: [String: String]?
+    private var heardEvents: [String: Double] = [:]
+    /// Previews of the new animations, cleared when the preview ends.
+    private var previewTool: ToolKind?
+    private var previewReaction: (kind: ReactionKind, start: Double)?
+    private var buddiesPreview: Double?
+    /// The session the big mascot is about (a running one when there is one), and each session's colour.
+    private var mainId: String?
+    private var colors: [String: Int]?
+    private static let colorDir = dir.deletingLastPathComponent().appendingPathComponent("colors")
 
     func tick() {
         defer {
@@ -102,14 +117,20 @@ final class StatusModel {
         guard now - lastPoll >= 0.4 else { return }
         lastPoll = now
         sessions = Self.readSessions()
+        live = sessions.filter { Self.hostApp(of: $0.id) != nil }
+        events = Self.readEvents(for: sessions)
+        playSounds()
         let couldJump = canJump
-        canJump = sessions.contains { Self.hostApp(of: $0.id) != nil }
+        canJump = !live.isEmpty
         if canJump != couldJump { wake() }          // a session started or ended
         var m = computeMood()
         if let p = preview {
-            if now < p.until { m = p.mood } else { preview = nil; wake() }
+            if now < p.until { m = p.mood } else { endPreview() }
         }
         setMood(m)
+        let focus = focusSession.flatMap { f in live.contains { $0.id == f.id } ? f : nil }
+        mainId = (focus ?? live.max { $0.updated < $1.updated } ?? focusSession)?.id
+        assignColors()
         if let p = preview {
             warning = p.warning
             lastWarningCheck = 0          // go back to the real value as soon as the preview ends
@@ -218,10 +239,154 @@ final class StatusModel {
     }
 
     func startPreview(_ m: Mood, warning: Warning? = nil) {
+        previewTool = nil; previewReaction = nil; buddiesPreview = nil
+        if m == .waiting { SoundFX.needsYou.play() }
+        if m == .done { SoundFX.done.play() }
         preview = (m, warning, CACurrentMediaTime() + (m == .done ? 20 : 12))
         mood = m == .idle ? .working : .idle   // force a change so the animation restarts
         lastPoll = 0
         tick()
+    }
+
+    private func endPreview() {
+        preview = nil
+        previewTool = nil; previewReaction = nil; buddiesPreview = nil
+        wake()
+    }
+
+    func previewTool(_ kind: ToolKind) {
+        startPreview(.working)
+        previewTool = kind
+    }
+
+    func previewReaction(_ kind: ReactionKind) {
+        startPreview(.working)
+        previewReaction = (kind, CACurrentMediaTime())
+        (kind == .oops ? SoundFX.oops : SoundFX.win).play()
+    }
+
+    func previewBuddies() {
+        startPreview(.working)
+        buddiesPreview = CACurrentMediaTime()
+    }
+
+    // MARK: Reactions and sounds
+
+    private static func readEvents(for sessions: [Session]) -> [String: (kind: ReactionKind, at: Double)] {
+        let dir = Self.dir.deletingLastPathComponent().appendingPathComponent("events")
+        var out: [String: (kind: ReactionKind, at: Double)] = [:]
+        for s in sessions {
+            guard let text = try? String(contentsOf: dir.appendingPathComponent(s.id), encoding: .utf8) else { continue }
+            let parts = text.split(whereSeparator: \.isWhitespace)
+            guard parts.count >= 2, let kind = ReactionKind(rawValue: String(parts[0])), let at = Double(parts[1]) else { continue }
+            out[s.id] = (kind, at)
+        }
+        return out
+    }
+
+    /// A session's reaction, while it's still playing.
+    private func reaction(of sid: String) -> Reaction? {
+        guard let e = events[sid] else { return nil }
+        let t = Date().timeIntervalSince1970 - e.at
+        return t >= 0 && t < e.kind.duration ? Reaction(kind: e.kind, t: t) : nil
+    }
+
+    /// One sound per poll at most, the most important first. Nothing plays for what was
+    /// already there when the app started.
+    private func playSounds() {
+        var states: [String: String] = [:]
+        for s in sessions { states[s.id] = s.state }
+        defer { heardStates = states }
+        let fresh = events.filter { heardEvents[$0.key] != $0.value.at }
+        for (sid, e) in events { heardEvents[sid] = e.at }
+        guard let before = heardStates else { return }
+        let changed = sessions.filter { before[$0.id] != $0.state }.map(\.state)
+        let now = Date().timeIntervalSince1970
+        let kinds = fresh.values.filter { now - $0.at < 10 }.map(\.kind)
+        if changed.contains("waiting") { SoundFX.needsYou.play() }
+        else if kinds.contains(.oops) { SoundFX.oops.play() }
+        else if changed.contains("done") { SoundFX.done.play() }
+        else if !kinds.isEmpty { SoundFX.win.play() }
+    }
+
+    private func sessionMood(_ s: Session) -> Mood {
+        let now = Date().timeIntervalSince1970
+        switch s.state {
+        case "waiting": return .waiting
+        case "working": return now - s.updated < Self.staleWorking ? .working : .idle
+        case "done": return now - s.since < Self.doneHold ? .done : .idle
+        default: return .idle
+        }
+    }
+
+    /// Gives each running session a colour no other running session has, and saves it to
+    /// colors/<session> ("index r g b name") for the status line to show in Terminal.
+    private func assignColors() {
+        let fm = FileManager.default
+        var colors = self.colors ?? [:]
+        if self.colors == nil {                     // first run: pick up the colours from before a restart
+            for f in (try? fm.contentsOfDirectory(atPath: Self.colorDir.path)) ?? [] where !f.hasPrefix(".") {
+                let text = try? String(contentsOf: Self.colorDir.appendingPathComponent(f), encoding: .utf8)
+                if let i = text?.split(separator: " ").first.flatMap({ Int($0) }) { colors[f] = i }
+            }
+        }
+        let ids = Set(sessions.map(\.id))
+        for sid in colors.keys where !ids.contains(sid) {
+            colors[sid] = nil
+            try? fm.removeItem(at: Self.colorDir.appendingPathComponent(sid))
+        }
+        for s in live.sorted(by: { $0.since < $1.since }) where colors[s.id] == nil {
+            let used = Set(live.compactMap { colors[$0.id] })
+            let i = (0..<SessionColor.all.count).first { !used.contains($0) } ?? live.count % SessionColor.all.count
+            colors[s.id] = i
+            let c = SessionColor.all[i]
+            let line = "\(i) \(c.rgb >> 16 & 0xFF) \(c.rgb >> 8 & 0xFF) \(c.rgb & 0xFF) \(c.name)\n"
+            try? fm.createDirectory(at: Self.colorDir, withIntermediateDirectories: true)
+            try? line.write(to: Self.colorDir.appendingPathComponent(s.id), atomically: true, encoding: .utf8)
+        }
+        self.colors = colors
+    }
+
+    private func color(of sid: String?) -> Int { sid.flatMap { colors?[$0] } ?? 0 }
+
+    /// Every running session except the one the big mascot is about, in a steady order.
+    private func buddies() -> [Buddy] {
+        if let start = buddiesPreview {
+            let t = CACurrentMediaTime() - start
+            return [Buddy(id: "", mood: .waiting, t: t, color: 1), Buddy(id: "", mood: .done, t: t, color: 2),
+                    Buddy(id: "", mood: .idle, t: t, color: 3)]
+        }
+        let now = Date().timeIntervalSince1970
+        return live.filter { $0.id != mainId }.sorted { color(of: $0.id) < color(of: $1.id) }.prefix(4).map {
+            Buddy(id: $0.id, mood: sessionMood($0), t: now - $0.since, reaction: reaction(of: $0.id), color: color(of: $0.id))
+        }
+    }
+
+    /// A tap on a buddy: bring its session forward.
+    func jump(to sid: String) {
+        wake()
+        bringForward(sid)
+    }
+
+    /// Brings a session forward: its own window and tab in Terminal or iTerm2, its project's
+    /// window in VS Code (by its title, for both the terminal and the extension panel). Other apps
+    /// come forward as a whole.
+    private func bringForward(_ sid: String) {
+        guard let app = Self.hostApp(of: sid) else { return }
+        let activate = { _ = app.activate(options: [.activateAllWindows]) }
+        let tty = Self.claudePid(of: sid).flatMap(TerminalTyper.tty(of:))
+        let bundle = app.bundleIdentifier ?? ""
+        if let tty, TerminalTyper.canFocus(bundle) {
+            TerminalTyper.focus(tty: tty, in: bundle) { ok in if !ok { activate() } }
+            return
+        }
+        guard EditorWindows.isEditor(bundle) else { activate(); return }
+        let lines = Self.metaLines(sid)
+        EditorWindows.raise(app, matching: EditorWindows.names(project: lines.count > 4 ? lines[4] : "",
+                                                               cwd: lines.count > 1 ? lines[1] : ""))
+        activate()
+        // Not the Claude Code extension's "open session" link: it opens in whichever window is
+        // in front, and a window that doesn't hold the conversation resumes it as a second copy.
     }
 
     private func setMood(_ m: Mood) {
@@ -345,8 +510,8 @@ final class StatusModel {
     /// With no session running, starts a new one in Terminal.
     func openClaude() {
         wake()
-        if let s = liveSession, let app = Self.hostApp(of: s.id) {
-            app.activate(options: [.activateIgnoringOtherApps, .activateAllWindows])
+        if let s = liveSession {
+            bringForward(s.id)
             return
         }
         startSession()
@@ -443,6 +608,8 @@ final class StatusModel {
 
     func scene() -> Scene {
         var s = moodScene()
+        if !s.roaming { s.buddies = buddies() }
+        if preview == nil { s.color = color(of: mainId) }
         // Stays put (no strolling) while a prompt, a timer or the end-of-timer stretch is on screen.
         if s.mood == .idle && (stretchEnds != nil || stretchOffer != nil || moment?.kind == .stretch) { s.still = true }
         if let start = napStart {
@@ -469,6 +636,7 @@ final class StatusModel {
         }
         if stretchOffer != nil {
             s.title = "Stretch timer?"; s.subtitle = ""; s.roaming = false
+            s.buddies = []             // the buttons need the room
             return s
         }
         if let ends = stretchEnds {
@@ -523,7 +691,24 @@ final class StatusModel {
             // A new spinner verb every few seconds, starting somewhere different each prompt.
             let seed = Int(working.first?.workStart ?? 0) % SpinnerVerbs.all.count
             let verb = SpinnerVerbs.all[(seed + Int(t / 3.2) * 11) % SpinnerVerbs.all.count]  // 11 is coprime with the count, so every verb comes up
-            return Scene(mood: .working, t: t, title: verb + dots, subtitle: sub)
+            var s = Scene(mood: .working, t: t, title: verb + dots, subtitle: sub)
+            s.tool = previewTool ?? (isPreview ? .build : ToolKind.of(w.first?.tool ?? ""))
+            if let p = previewReaction {
+                let rt = CACurrentMediaTime() - p.start
+                if rt < p.kind.duration { s.reaction = Reaction(kind: p.kind, t: rt) }
+            } else if !isPreview, let sid = w.first?.id {
+                s.reaction = reaction(of: sid)
+            }
+            if let r = s.reaction {
+                switch r.kind {
+                case .commit: s.title = "Committed!"; s.subtitle = "Nice one"
+                case .tests: s.title = "Tests passed!"; s.subtitle = "All green"
+                case .oops:
+                    s.title = "Oops"
+                    s.subtitle = Self.failed(isPreview ? "Bash" : w.first?.tool ?? "") + " failed · Claude's on it"
+                }
+            }
+            return s
         case .done:
             var sub = "All finished"
             if let s = done.max(by: { $0.since < $1.since }), !isPreview, s.workStart > 0, s.since > s.workStart {
@@ -547,6 +732,17 @@ final class StatusModel {
         }
     }
 
+    /// What went wrong, for "… failed".
+    static func failed(_ tool: String) -> String {
+        switch ToolKind.of(tool) {
+        case .terminal: return "A command"
+        case .read: return "Reading a file"
+        case .search: return "A search"
+        case .build: return tool.hasPrefix("mcp__") || tool.isEmpty ? "A tool" : "An edit"
+        case .think, .subagent: return "A step"
+        }
+    }
+
     static func duration(_ s: Double) -> String {
         let s = Int(max(0, s))
         if s < 60 { return "\(s)s" }
@@ -566,6 +762,34 @@ enum SpinnerVerbs {
         "Finagling", "Churning", "Shucking", "Puttering", "Tinkering", "Moseying", "Conjuring",
         "Mustering", "Wrangling", "Pondering", "Crunching", "Cogitating", "Marinating", "Simmering",
     ]
+}
+
+// MARK: - Sound effects (macOS system sounds, off until turned on in the menu)
+
+enum SoundFX {
+    case needsYou, done, win, oops
+
+    static var enabled: Bool {
+        get { UserDefaults.standard.bool(forKey: "soundEffects") }
+        set { UserDefaults.standard.set(newValue, forKey: "soundEffects") }
+    }
+    private static var playing: NSSound?        // keeps the sound alive until it finishes
+
+    func play() {
+        guard Self.enabled else { return }
+        let (name, volume): (String, Float)
+        switch self {
+        case .needsYou: (name, volume) = ("Glass", 0.5)
+        case .done: (name, volume) = ("Hero", 0.45)
+        case .win: (name, volume) = ("Pop", 0.6)
+        case .oops: (name, volume) = ("Funk", 0.35)
+        }
+        guard let sound = NSSound(named: NSSound.Name(name))?.copy() as? NSSound else { return }
+        sound.volume = volume
+        Self.playing?.stop()
+        Self.playing = sound
+        sound.play()
+    }
 }
 
 // MARK: - Views
@@ -774,6 +998,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
                 self.fullView.detailsTap(x)
             } else if self.model.offeringStretch, let minutes = StretchPrompt.minutes(at: x, in: self.fullView.bounds) {
                 self.model.chooseStretch(minutes: minutes)
+            } else if let sid = Renderer.buddy(at: x) {
+                if !sid.isEmpty { self.model.jump(to: sid) }   // preview buddies have no session
             } else {
                 self.model.tap()
             }
@@ -846,6 +1072,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         let auto = menu.addItem(withTitle: "Pop up when status changes", action: #selector(toggleAuto(_:)), keyEquivalent: "")
         auto.target = self
         auto.state = autoShow ? .on : .off
+        let sound = menu.addItem(withTitle: "Sound effects", action: #selector(toggleSound(_:)), keyEquivalent: "")
+        sound.target = self
+        sound.state = SoundFX.enabled ? .on : .off
         menu.addItem(.separator())
         stretchItem.action = #selector(cancelStretch)
         stretchItem.target = self
@@ -871,6 +1100,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         let offer = previewMenu.addItem(withTitle: "Stretch timer prompt", action: #selector(previewMoment(_:)), keyEquivalent: "")
         offer.target = self
         offer.representedObject = "offer"
+        previewMenu.addItem(.separator())
+        for (title, key) in [("Reading", "read"), ("Searching", "search"), ("Running a command", "terminal"),
+                             ("Thinking", "think"), ("Subagent helper", "subagent"),
+                             ("Committed!", "commit"), ("Tests passed!", "tests"), ("Oops", "oops"),
+                             ("Several sessions", "buddies")] {
+            let it = previewMenu.addItem(withTitle: title, action: #selector(previewReacting(_:)), keyEquivalent: "")
+            it.target = self
+            it.representedObject = key
+        }
         let p = menu.addItem(withTitle: "Preview animation", action: nil, keyEquivalent: "")
         menu.setSubmenu(previewMenu, for: p)
         menu.addItem(.separator())
@@ -882,6 +1120,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         stretchItem.isHidden = !model.stretchRunning
         let s = model.scene()
         statusLine.title = "\(s.title.trimmingCharacters(in: CharacterSet(charactersIn: "."))) — \(s.subtitle)"
+    }
+
+    @objc private func toggleSound(_ sender: NSMenuItem) {
+        SoundFX.enabled.toggle()
+        sender.state = SoundFX.enabled ? .on : .off
+        SoundFX.done.play()             // a sample, so you know what it sounds like
+    }
+
+    @objc private func previewReacting(_ sender: NSMenuItem) {
+        showBar()
+        switch sender.representedObject as? String {
+        case "read": model.previewTool(.read)
+        case "search": model.previewTool(.search)
+        case "terminal": model.previewTool(.terminal)
+        case "think": model.previewTool(.think)
+        case "subagent": model.previewTool(.subagent)
+        case "commit": model.previewReaction(.commit)
+        case "tests": model.previewReaction(.tests)
+        case "oops": model.previewReaction(.oops)
+        default: model.previewBuddies()
+        }
     }
 
     @objc private func toggleAuto(_ sender: NSMenuItem) {

@@ -47,6 +47,7 @@ wanted = [
     ("UserPromptSubmit", None, "working"),
     ("PreToolUse", "*", "working"),
     ("PostToolUse", "*", "working"),
+    ("PostToolUseFailure", "*", "working"),
     ("Notification", "permission_prompt", "waiting"),
     ("Stop", None, "done"),
     ("SessionEnd", None, "end"),

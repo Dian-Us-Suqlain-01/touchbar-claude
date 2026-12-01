@@ -10,7 +10,42 @@ enum Mood: String { case idle, working, waiting, done }
 enum Health { case fine, tired, stressed }
 
 struct ArmPose { var dx: CGFloat = 0; var dy: CGFloat = 0; var rot: CGFloat = 0 }
-enum EyeStyle { case normal, focused, happy }
+enum EyeStyle { case normal, focused, happy, wince }
+
+/// What Claude is doing while it works, from the tool it's using. Each has its own costume.
+enum ToolKind {
+    case build, read, search, terminal, think, subagent
+
+    static func of(_ tool: String) -> ToolKind {
+        switch tool {
+        case "", "TodoWrite", "ExitPlanMode", "EnterPlanMode": return .think
+        case "Read", "NotebookRead": return .read
+        case "Grep", "Glob", "LS", "WebFetch", "WebSearch", "ToolSearch": return .search
+        case "Bash", "BashOutput", "KillShell", "KillBash", "Monitor": return .terminal
+        case "Task", "Agent": return .subagent
+        default: return .build          // Edit, Write and anything else: hammering away
+        }
+    }
+}
+
+/// A short reaction to something that just happened in a session.
+enum ReactionKind: String {
+    case commit, tests, oops
+    var duration: Double { self == .oops ? 2.2 : 2.6 }
+}
+struct Reaction { var kind: ReactionKind; var t: Double }
+
+/// Another running session, shown as a small mascot at the end of the bar.
+struct Buddy { var id: String; var mood: Mood; var t: Double; var reaction: Reaction?; var color = 0 }
+
+/// One colour per running session, so you can tell them apart. The first keeps Claude's orange.
+enum SessionColor {
+    static let all: [(name: String, rgb: UInt32)] = [
+        ("orange", 0xD97757), ("blue", 0x6A9BCC), ("green", 0x7FB069),
+        ("purple", 0xA98BD9), ("pink", 0xE07BA8), ("yellow", 0xE3B341),
+    ]
+    static func cg(_ i: Int) -> CGColor { rgb(all[i % all.count].rgb) }
+}
 
 struct Pose {
     var gx: CGFloat = 0, gy: CGFloat = 0
@@ -40,6 +75,10 @@ struct Scene {
     var stretch: Double?   // seconds into a stretch; nil otherwise
     var still = false      // stays put at home: a timer is running, so no strolling
     var yawn: Double?      // seconds into a morning yawn; nil otherwise
+    var tool: ToolKind = .build      // while working: which costume
+    var reaction: Reaction?          // while working: a commit, passing tests or a failed tool
+    var buddies: [Buddy] = []        // the other running sessions
+    var color = 0                    // the session's colour (SessionColor index)
 }
 
 // MARK: - Geometry & palette
@@ -63,13 +102,13 @@ private enum G {
     static let viewTop: CGFloat = -21, viewUnits: CGFloat = 110
 }
 
-private func rgb(_ v: UInt32) -> CGColor {
+func rgb(_ v: UInt32) -> CGColor {
     CGColor(srgbRed: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255,
             blue: CGFloat(v & 0xFF) / 255, alpha: 1)
 }
 
 private enum C {
-    static let clay = rgb(0xD97757)
+    static var clay = rgb(0xD97757)       // the body: changed to the session's colour while drawing
     static let eye = rgb(0x2A1B16)
     static let wood = rgb(0x8A5A3B)
     static let steel = rgb(0xA7AFB8)
@@ -299,6 +338,84 @@ private func happyPose(_ t: Double) -> Pose {
     return p
 }
 
+/// Oops: a wince, hands up, a jolt backwards, then it shakes it off.
+private func oopsPose(_ t: Double) -> Pose {
+    var p = Pose()
+    let k = CGFloat(power2Out(seg(t, 0, 0.12)) * (1 - power2InOut(seg(t, 1.5, 2.1))))
+    if k > 0.4 { p.eyes = .wince } else { blink(&p, t) }
+    let shake = t < 0.5 ? CGFloat(1.8 * sin(t * 60) * (1 - t / 0.5)) : 0
+    p.bodyDX = -4 * k + shake
+    p.bodyRot = -4 * k
+    p.bodySY = 1 - 0.05 * k
+    p.lArm.rot = 40 * k; p.rArm.rot = -40 * k
+    for i in 0..<4 { p.legRot[i] = p.bodyRot * 0.8 }
+    return p
+}
+
+/// Reading: eyes run along each line and jump back to the start of the next one.
+private func readPose(_ t: Double) -> Pose {
+    var p = Pose()
+    breathe(&p, t)
+    let u = fmod(t, 1.8)
+    p.eyeDX = u < 1.5 ? CGFloat(-3 + 6 * u / 1.5) : CGFloat(3 - 6 * seg(u, 1.5, 1.8))
+    p.eyeDY = 3
+    if fmod(t, 5.4) > 5.25 { p.blink = 0.15 }
+    p.lArm.dx = 11; p.rArm.dx = -11       // hands come round to the front to hold the book
+    return p
+}
+
+/// Searching: the magnifying glass sweeps up and down, eyes following it.
+private func searchPose(_ t: Double) -> Pose {
+    var p = Pose()
+    breathe(&p, t)
+    let sweep = sin(t * 1.9)
+    p.rArm.rot = CGFloat(-30 + 22 * sweep)
+    p.eyeDX = 4
+    p.eyeDY = CGFloat(-1 + 2.5 * sweep)
+    p.bodyRot = CGFloat(1.5 * sweep)
+    p.bodyDX = 1.5
+    blink(&p, t)
+    return p
+}
+
+/// Running a command: typing away, eyes on the screen.
+private func terminalPose(_ t: Double) -> Pose {
+    var p = Pose()
+    breathe(&p, t)
+    var rng = LCG(Int(t / 0.13))
+    let left = rng.next() < 0.5               // which hand hits the next key
+    p.lArm.dy += left ? -3 : 1
+    p.rArm.dy += left ? 1 : -3
+    p.eyeDX = 4; p.eyeDY = 2
+    if fmod(t, 4.1) > 3.95 { p.blink = 0.15 }
+    return p
+}
+
+/// Thinking: eyes up and to the side, a slow sway, one hand raised to the chin.
+private func thinkPose(_ t: Double) -> Pose {
+    var p = Pose()
+    breathe(&p, t)
+    blink(&p, t)
+    let sway = sin(t * 1.3)
+    p.eyeDX = 3 + CGFloat(sway)
+    p.eyeDY = -3
+    p.bodyRot = CGFloat(1.5 * sway)
+    p.rArm.rot = -25; p.rArm.dy -= 4
+    return p
+}
+
+/// Running a subagent: watches its little helper, with a nod now and then.
+private func supervisePose(_ t: Double) -> Pose {
+    var p = Pose()
+    breathe(&p, t)
+    blink(&p, t)
+    p.eyeDX = 4; p.eyeDY = 3
+    let nod = fmod(t, 2.4)
+    if nod < 0.4 { p.bodyDY = CGFloat(2 * sin(.pi * nod / 0.2)).magnitude }
+    p.rArm.rot = -15
+    return p
+}
+
 private let hammerPeriod = 0.72
 private let hammerImpact = 0.58
 
@@ -480,15 +597,19 @@ enum Renderer {
         // Room to the right of home, leaving space for the mascot itself.
         let roamSpan = max(0, (bounds.maxX - x0) / s - 125)
 
+        let buddyArea = compact ? 0 : buddiesWidth(scene.buddies.count)
         if !compact && !scene.roaming && !(scene.slideFrom > 0 && scene.t < slideTime) {
-            drawText(scene, x: bounds.minX + 8 + 22 * s0 + 206 * s0 + 10, maxX: bounds.maxX - 6, bounds: bounds)
+            drawText(scene, x: bounds.minX + 8 + 22 * s0 + 206 * s0 + 10, maxX: bounds.maxX - 6 - buddyArea, bounds: bounds)
         }
+        if !compact { drawBuddies(c, bounds: bounds, scene.buddies) }
 
         c.saveGState()
         c.clip(to: bounds)
         c.translateBy(x: x0, y: bounds.minY - top * s)
         c.scaleBy(x: s, y: s)
+        C.clay = SessionColor.cg(scene.color)
         drawStage(c, scene, compact: compact, roamSpan: roamSpan)
+        C.clay = SessionColor.cg(0)
         c.restoreGState()
         if !compact && scene.mood == .idle { mascotCentre = x0 + (idleX + G.body.midX) * s }
     }
@@ -559,12 +680,49 @@ enum Renderer {
             if sc.health == .stressed { drawSweat(c, t, x: 0) }
 
         case .working:
-            let wt = sc.health == .tired ? t * 0.6 : t     // a tired mascot hammers slowly
-            if !compact { drawWall(c, wt) }
-            var p = workingPose(wt)
-            applyHealth(&p, sc.health, t)
-            drawMascot(c, p, prop: drawHammer)
-            drawSparks(c, wt)
+            if let r = sc.reaction {
+                if r.kind == .oops {
+                    drawMascot(c, oopsPose(r.t))
+                    if r.t < 1.4 { drawSweat(c, r.t, x: 0) }
+                } else {
+                    drawSparkles(c, r.t)
+                    drawMascot(c, happyPose(r.t))
+                }
+                return
+            }
+            let wt = sc.health == .tired ? t * 0.6 : t     // a tired mascot works slowly
+            var p: Pose
+            switch sc.tool {
+            case .build:
+                if !compact { drawWall(c, wt) }
+                p = workingPose(wt)
+                applyHealth(&p, sc.health, t)
+                drawMascot(c, p, prop: drawHammer)
+                drawSparks(c, wt)
+            case .read:
+                p = readPose(wt)
+                applyHealth(&p, sc.health, t)
+                drawMascot(c, p, bodyProp: { c in drawBook(c, wt); drawGlasses(c) })
+            case .search:
+                p = searchPose(wt)
+                applyHealth(&p, sc.health, t)
+                drawMascot(c, p, prop: { c in drawMagnifier(c, wt) })
+            case .terminal:
+                if !compact { drawScreen(c, wt) }
+                p = terminalPose(wt)
+                applyHealth(&p, sc.health, t)
+                drawMascot(c, p)
+            case .think:
+                p = thinkPose(wt)
+                applyHealth(&p, sc.health, t)
+                drawMascot(c, p)
+                drawThought(c, wt)
+            case .subagent:
+                p = supervisePose(wt)
+                applyHealth(&p, sc.health, t)
+                drawMascot(c, p)
+                if !compact { drawHelper(c, wt) }
+            }
             if sc.health == .stressed { drawSweat(c, t, x: 0) }
 
         case .done:
@@ -659,6 +817,8 @@ enum Renderer {
             case .normal:
                 let h = G.eyeSize * p.blink
                 c.fill(CGRect(x: x, y: y + (G.eyeSize - h) / 2, width: G.eyeSize, height: h))
+            case .wince:
+                break                     // drawn below
             case .focused:
                 c.fill(CGRect(x: x, y: y + 3, width: G.eyeSize, height: 6))
             case .happy:
@@ -671,6 +831,18 @@ enum Renderer {
                 c.fill(CGRect(x: cx - 6, y: hy, width: 12, height: 6))
                 c.fill(CGRect(x: cx - 12, y: hy + 6, width: 6, height: 6))
                 c.fill(CGRect(x: cx + 6, y: hy + 6, width: 6, height: 6))
+            }
+        }
+        if p.eyes == .wince {
+            // > <  squeezed shut.
+            let px: CGFloat = 2.6
+            for (i, ex) in G.eyeX.enumerated() {
+                let cx = ex + G.eyeSize / 2 + p.eyeDX, cy = G.eyeY + G.eyeSize / 2 + p.eyeDY
+                for r in 0..<5 {
+                    let col = CGFloat(2 - abs(2 - r))          // 0 1 2 1 0: the point of the >
+                    let x = i == 0 ? cx - 1.5 * px + col * px : cx + 0.5 * px - col * px
+                    c.fill(CGRect(x: x, y: cy - 2.5 * px + CGFloat(r) * px, width: px + 0.2, height: px + 0.2))
+                }
             }
         }
         if p.mouth > 0 {
@@ -950,6 +1122,200 @@ enum Renderer {
             c.setFillColor(C.sweat)
             c.fill(CGRect(x: dx - 2, y: dy, width: 4, height: 4))     // tip
             c.fill(CGRect(x: dx - 4, y: dy + 4, width: 8, height: 7))
+        }
+    }
+
+    // MARK: Costumes
+
+    /// Reading glasses: two square frames and a bridge, fixed on the face (the eyes move behind them).
+    private static func drawGlasses(_ c: CGContext) {
+        c.setFillColor(C.paper)
+        let t: CGFloat = 2.5
+        for f in [CGRect(x: 15, y: 9, width: 21, height: 20), CGRect(x: 71, y: 9, width: 21, height: 20)] {
+            c.fill(CGRect(x: f.minX, y: f.minY, width: f.width, height: t))
+            c.fill(CGRect(x: f.minX, y: f.maxY - t, width: f.width, height: t))
+            c.fill(CGRect(x: f.minX, y: f.minY, width: t, height: f.height))
+            c.fill(CGRect(x: f.maxX - t, y: f.minY, width: t, height: f.height))
+        }
+        c.fill(CGRect(x: 36, y: 14, width: 35, height: t))
+    }
+
+    /// An open book held in front of the body. A page turns every few seconds.
+    private static func drawBook(_ c: CGContext, _ t: Double) {
+        let top: CGFloat = 34, h: CGFloat = 20, spine: CGFloat = 54
+        c.setFillColor(C.wood)
+        c.fill(CGRect(x: 26, y: top + 2, width: 56, height: h + 1))
+        c.setFillColor(C.paper)
+        c.fill(CGRect(x: 28, y: top, width: spine - 1 - 28, height: h))
+        c.fill(CGRect(x: spine + 1, y: top, width: 80 - spine - 1, height: h))
+        c.setFillColor(C.steelDark)
+        let lengths: [CGFloat] = [18, 14, 20, 11, 17, 19, 12, 16]
+        for i in 0..<4 {
+            c.fill(CGRect(x: 31, y: top + 4 + CGFloat(i) * 4, width: lengths[i], height: 1.6))
+            c.fill(CGRect(x: spine + 4, y: top + 4 + CGFloat(i) * 4, width: lengths[i + 4], height: 1.6))
+        }
+        let flip = seg(fmod(t, 4.0), 3.5, 3.9)                     // the turning page
+        if flip > 0 && flip < 1 {
+            let w = CGFloat(cos(.pi * flip)) * (80 - spine - 1)    // right page, edge-on, then left
+            c.setFillColor(C.brickNew)
+            c.fill(CGRect(x: w > 0 ? spine + 1 : spine - 1 + w, y: top - 1, width: abs(w), height: h))
+        }
+        c.setFillColor(C.clay)                                     // hands on the covers
+        c.fill(CGRect(x: 21, y: top + 6, width: 10, height: 10))
+        c.fill(CGRect(x: 77, y: top + 6, width: 10, height: 10))
+    }
+
+    /// Magnifying glass, drawn in right-arm space: a handle out of the hand and a square lens.
+    private static func drawMagnifier(_ c: CGContext, _ t: Double) {
+        c.setFillColor(C.wood)
+        c.fill(CGRect(x: 104, y: 29, width: 16, height: 8))
+        let lens = CGRect(x: 118, y: 18, width: 30, height: 30), r: CGFloat = 5
+        c.setFillColor(C.sweat.copy(alpha: 0.35)!)
+        c.fill(lens.insetBy(dx: r, dy: r))
+        c.setFillColor(C.steel)
+        c.fill(CGRect(x: lens.minX + r, y: lens.minY, width: lens.width - 2 * r, height: r))
+        c.fill(CGRect(x: lens.minX + r, y: lens.maxY - r, width: lens.width - 2 * r, height: r))
+        c.fill(CGRect(x: lens.minX, y: lens.minY + r, width: r, height: lens.height - 2 * r))
+        c.fill(CGRect(x: lens.maxX - r, y: lens.minY + r, width: r, height: lens.height - 2 * r))
+        if fmod(t, 2.2) < 0.3 {                                    // a glint now and then
+            c.setFillColor(C.paper)
+            c.fill(CGRect(x: lens.minX + r + 3, y: lens.minY + r + 3, width: 5, height: 5))
+        }
+        c.setFillColor(C.clay)                                     // the hand, on top of the handle
+        c.fill(G.rArm)
+    }
+
+    /// A little monitor on the ground to the right, with commands being typed and output scrolling.
+    private static func drawScreen(_ c: CGContext, _ t: Double) {
+        let frame = CGRect(x: 122, y: 44, width: 46, height: 36)
+        c.setFillColor(C.steelDark)
+        c.fill(frame)
+        c.fill(CGRect(x: frame.midX - 4, y: frame.maxY, width: 8, height: G.ground - frame.maxY))
+        c.fill(CGRect(x: frame.midX - 10, y: G.ground - 2, width: 20, height: 2))
+        let screen = frame.insetBy(dx: 3, dy: 3)
+        c.setFillColor(C.ink)
+        c.fill(screen)
+        // Lines appear one by one: a prompt and a command, then a line or two of output.
+        let green = rgb(0x8BD17C)
+        let lines: [(prompt: Bool, width: CGFloat)] = [(true, 22), (false, 30), (false, 18), (true, 26), (false, 33), (true, 14)]
+        let step = 0.45
+        let shown = Int(t / step)
+        let rows = 4
+        let first = max(0, shown - rows + 1)
+        for (row, i) in (first...shown).enumerated() {
+            let l = lines[i % lines.count]
+            let y = screen.minY + 3 + CGFloat(row) * 7
+            var x = screen.minX + 3
+            let typed = i == shown ? CGFloat(seg(t - Double(i) * step, 0, step * 0.8)) : 1
+            if l.prompt {
+                c.setFillColor(C.clay)
+                c.fill(CGRect(x: x, y: y, width: 3, height: 4))
+                x += 5
+            }
+            let w = min(l.width, screen.maxX - 3 - x) * (l.prompt ? typed : 1)
+            c.setFillColor(l.prompt ? C.paper : green.copy(alpha: 0.8)!)
+            c.fill(CGRect(x: x, y: y, width: w, height: 4))
+            if i == shown && fmod(t, 0.5) < 0.3 {                    // blinking cursor
+                c.setFillColor(C.paper)
+                c.fill(CGRect(x: x + w + 1, y: y, width: 3, height: 4))
+            }
+        }
+    }
+
+    /// Thought bubbles rising to a cloud with "..." filling in.
+    private static func drawThought(_ c: CGContext, _ t: Double) {
+        c.setFillColor(C.paper)
+        c.fill(CGRect(x: 103, y: 6, width: 3, height: 3))
+        c.fill(CGRect(x: 108, y: -1, width: 4, height: 4))
+        let cloud = CGRect(x: 114, y: -20, width: 30, height: 15)
+        c.fill(cloud.insetBy(dx: 0, dy: 3))
+        c.fill(cloud.insetBy(dx: 3, dy: 0))
+        let lit = Int(t / 0.4) % 4
+        for i in 0..<3 {
+            c.setFillColor(i < lit ? C.eye : C.steel)
+            c.fill(CGRect(x: cloud.minX + 6 + CGFloat(i) * 7, y: cloud.midY - 2, width: 4, height: 4))
+        }
+    }
+
+    /// A little helper mascot hammering away beside the big one.
+    private static func drawHelper(_ c: CGContext, _ t: Double) {
+        let k: CGFloat = 0.45
+        c.saveGState()
+        c.translateBy(x: 126, y: G.ground * (1 - k))
+        c.scaleBy(x: k, y: k)
+        drawMascot(c, workingPose(t * 1.2), prop: drawHammer)
+        c.restoreGState()
+    }
+
+    /// Two bursts of coloured sparkles fanning up from the head and falling, for a win.
+    private static func drawSparkles(_ c: CGContext, _ t: Double) {
+        for burst in 0..<2 {
+            let bt = t - Double(burst) * 0.9
+            guard bt >= 0, bt < 1.4 else { continue }
+            var rng = LCG(burst + 7)
+            let fade = CGFloat(1 - seg(bt, 0.9, 1.4))
+            for i in 0..<12 {
+                let ang = -Double.pi * (0.08 + 0.84 * rng.next())   // a fan upwards
+                let v = 70 + 70 * rng.next()
+                let x = G.body.midX + cos(ang) * v * bt
+                let y = 8 + sin(ang) * v * bt + 130 * bt * bt
+                c.setFillColor(C.confetti[i % C.confetti.count].copy(alpha: fade)!)
+                c.fill(CGRect(x: x - 2.5, y: y - 2.5, width: 5, height: 5))
+            }
+        }
+    }
+
+    // MARK: Buddies (other running sessions)
+
+    private static let buddySlot: CGFloat = 32
+    private static let buddyScale: CGFloat = 0.2
+    /// Where each buddy was last drawn, so a tap can find it.
+    private(set) static var buddyHits: [(id: String, minX: CGFloat, maxX: CGFloat)] = []
+
+    static func buddiesWidth(_ n: Int) -> CGFloat { n == 0 ? 0 : CGFloat(n) * buddySlot + 10 }
+
+    static func buddy(at x: CGFloat) -> String? {
+        buddyHits.first { x >= $0.minX && x < $0.maxX }?.id
+    }
+
+    private static func drawBuddies(_ c: CGContext, bounds: CGRect, _ buddies: [Buddy]) {
+        buddyHits = []
+        guard !buddies.isEmpty else { return }
+        let start = bounds.maxX - 4 - CGFloat(buddies.count) * buddySlot
+        c.setFillColor(CGColor(gray: 1, alpha: 0.15))
+        c.fill(CGRect(x: start - 5, y: bounds.minY + 5, width: 1, height: bounds.height - 10))
+        let s = buddyScale
+        for (i, b) in buddies.enumerated() {
+            let x = start + CGFloat(i) * buddySlot
+            buddyHits.append((b.id, x, x + buddySlot))
+            c.saveGState()
+            c.clip(to: CGRect(x: x, y: bounds.minY, width: buddySlot, height: bounds.height))
+            c.translateBy(x: x + 2, y: bounds.maxY - 3 - G.ground * s)
+            c.scaleBy(x: s, y: s)
+            C.clay = SessionColor.cg(b.color)
+            defer { C.clay = SessionColor.cg(0) }
+            let t = b.t
+            if let r = b.reaction {
+                drawMascot(c, r.kind == .oops ? oopsPose(r.t) : happyPose(r.t))
+            } else {
+                switch b.mood {
+                case .working:
+                    drawMascot(c, workingPose(t), prop: drawHammer)
+                case .waiting:
+                    drawMascot(c, waitingPose(t))
+                    drawBubble(c, t)
+                case .done:
+                    var p = t < 3 ? happyPose(t) : Pose()
+                    if t >= 3 { p.eyes = .happy; breathe(&p, t) }
+                    drawMascot(c, p)
+                case .idle:
+                    c.setAlpha(0.5)                // waiting for a prompt: dimmed
+                    var p = Pose()
+                    breathe(&p, t); blink(&p, t)
+                    drawMascot(c, p)
+                }
+            }
+            c.restoreGState()
         }
     }
 

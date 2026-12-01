@@ -55,12 +55,38 @@ GIT
   printf '%s\n%s\n%s\n%s\n%s\n%s\n' "$transcript" "$cwd" "$app" "$chain" "$project" "$branch" > "$meta/$sid"
 fi
 
+events="$HOME/.claude/claudebar/events"
 if [ "$state" = "end" ]; then
-  rm -f "$f" "$HOME/.claude/claudebar/meta/$sid"
+  rm -f "$f" "$HOME/.claude/claudebar/meta/$sid" "$events/$sid" "$HOME/.claude/claudebar/colors/$sid"
   exit 0
 fi
 
 now=$(date +%s)
+
+# Moments the mascot reacts to, as "kind time" in events/<session_id>:
+# a failed tool (oops), and a successful commit or test run (commit, tests).
+kind=""
+case "$(field hook_event_name)" in
+  PostToolUseFailure)
+    case "$(field is_interrupt)" in true|1) ;; *) kind=oops ;; esac   # pressing Esc is not a mistake
+    ;;
+  PostToolUse)
+    if [ "$tool" = "Bash" ]; then
+      cmd=$(field tool_input.command)
+      case "$cmd" in
+        *"Could not extract"*) ;;
+        *"git commit"*) kind=commit ;;
+        *" install "*|*" add "*) ;;                       # installing a test runner isn't running it
+        *pytest*|*"npm test"*|*"npm run test"*|*"yarn test"*|*"pnpm test"*|*"bun test"*|*jest*|*vitest*|\
+        *"go test"*|*"cargo test"*|*"swift test"*|*rspec*|*"make test"*|*"xcodebuild test"*|*"mix test"*) kind=tests ;;
+      esac
+    fi
+    ;;
+esac
+if [ -n "$kind" ]; then
+  mkdir -p "$events" 2>/dev/null
+  printf '%s %s\n' "$kind" "$now" > "$events/$sid.tmp" && mv -f "$events/$sid.tmp" "$events/$sid"
+fi
 pstate=""; psince=$now; pwork=$now
 if [ -f "$f" ]; then
   read -r pstate psince pwork _rest < "$f"

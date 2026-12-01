@@ -37,6 +37,34 @@ A little Claude guy on your MacBook Touch Bar that shows what Claude Code is doi
 
 ## Little moments (◕‿◕)
 
+#### What Claude is doing
+
+While Claude works, the mascot dresses for the job:
+
+- **Editing files:** hammers away at a brick wall.
+- **Reading files:** puts on glasses and reads a book.
+- **Searching** the code or the web: sweeps a magnifying glass around.
+- **Running a command:** types at a little terminal.
+- **Thinking:** looks up, with a thought bubble.
+- **Running a subagent:** a tiny helper hammers alongside it.
+
+It also reacts when something happens:
+
+- **Committed!** or **Tests passed!**: jumps for joy with sparkles after a successful `git commit` or test run (pytest, npm test, jest, vitest, go test, cargo test, swift test and more).
+- **Oops:** winces `> <` when a tool fails. Pressing Esc doesn't count.
+
+#### Several sessions
+
+With more than one Claude session open, the big mascot shows the one that matters most and each other session gets a little buddy at the right end of the bar: hammering, shrugging with a **?** when it needs you, hopping when it's done, or dimmed while it waits for a prompt. Up to 4 buddies show at once.
+
+Each running session has its own colour: the first is Claude orange, then blue, green, purple, pink and yellow. To see which terminal is which, look at the bottom of Claude Code in Terminal: the status line shows a dot in that session's colour, like **● blue**. (If you use your own status line, see [Already have a status line?](#already-have-a-status-line).)
+
+Tap the big mascot or a buddy to jump to that session. In Terminal and iTerm2 it brings forward that session's own window and tab; macOS asks for permission the first time. In VS Code (and Cursor, Windsurf, VSCodium) it brings forward the window for that session's project, found by its title; this needs Accessibility permission (System Settings → Privacy & Security → Accessibility). Other apps, like the Claude app, come to the front as a whole.
+
+#### Sound effects
+
+Off by default. Turn them on from the menu bar icon → **Sound effects**. They use built-in macOS sounds: a chime when Claude needs you, a ta-da when it's done, a pop for a commit or passing tests, and a soft bonk when something fails.
+
 #### Napping
 
 After 2 minutes with nothing happening, the mascot dozes off where it stands. It wakes when Claude gets busy, a session starts or ends, or you tap, hold or pet it.
@@ -117,8 +145,9 @@ Click the Touchbar Claude icon in the menu bar for:
 - **Show on Touch Bar** / **Hide from Touch Bar**
 - **Keep on Touch Bar:** brings the bar back on every status change.
 - **Pop up when status changes:** brings the bar back when Claude needs you or finishes.
+- **Sound effects:** plays a sound when Claude needs you, finishes, commits, passes tests or hits an error.
 - **Cancel stretch timer:** shown only while a timer runs.
-- **Preview animation:** plays any state without a session, for example Building, Needs you, Done + flag, Tired, Stressed, Napping, Stretch break, Morning yawn and the Stretch timer prompt.
+- **Preview animation:** plays any state without a session, for example Building, Needs you, Done + flag, Tired, Stressed, Napping, Stretch break, Morning yawn, the Stretch timer prompt, each tool costume, Committed!, Oops and Several sessions.
 - **Quit Touchbar Claude**
 
 <br>
@@ -171,7 +200,7 @@ To have it start on its own every time you log in, run this once instead:
 
 ### Already have a status line?
 
-The installer leaves your status line in place, so the context limit and usage won't show on the Touch Bar.
+The installer leaves your status line in place, so the context limit, usage and session colour dot won't show.
 
 To get both, add this near the top of your status line script:
 
