@@ -103,6 +103,13 @@ final class StatusModel {
     private var buddiesPreview: Double?
     /// The session the big mascot is about (a running one when there is one), and each session's colour.
     private var mainId: String?
+    /// The session you picked by tapping its buddy: it stays the big mascot until it ends, giving way
+    /// only while another session needs you.
+    private var pinned: String?
+    private var pinnedSession: Session? {
+        guard let p = pinned else { return nil }
+        return live.first { $0.id == p }
+    }
     private var colors: [String: Int]?
     private static let colorDir = dir.deletingLastPathComponent().appendingPathComponent("colors")
 
@@ -387,6 +394,8 @@ final class StatusModel {
 
     /// A tap on a buddy: bring its session forward.
     func jump(to sid: String) {
+        pinned = sid
+        lastPoll = 0                   // swap it in on the next frame
         wake()
         bringForward(sid)
     }
@@ -478,6 +487,8 @@ final class StatusModel {
     }
 
     private func computeMood() -> Mood {
+        if pinned != nil, pinnedSession == nil { pinned = nil }   // that session has ended
+        if let p = pinnedSession, !waiting.contains(where: { $0.id != p.id }) { return sessionMood(p) }
         if !waiting.isEmpty { return .waiting }
         if !working.isEmpty { return .working }
         if !done.isEmpty { return .done }
@@ -491,6 +502,7 @@ final class StatusModel {
 
     /// The session the bar is currently about: the one driving the mood, else the most recent.
     var focusSession: Session? {
+        if let p = pinnedSession, mood != .waiting || p.state == "waiting" { return p }
         let group: [Session]
         switch mood {
         case .waiting: group = waiting
@@ -709,7 +721,8 @@ final class StatusModel {
                          subtitle: n > 1 ? "\(n) sessions are asking for permission" : "Claude is asking for permission")
         case .working:
             let dots = String(repeating: ".", count: Int(t * 2.5) % 4)
-            let w = working.sorted { $0.updated > $1.updated }
+            // The big mascot's own session first.
+            let w = working.sorted { ($0.id == mainId ? 1 : 0, $0.updated) > ($1.id == mainId ? 1 : 0, $1.updated) }
             var sub: String
             if let s = w.first, !isPreview {
                 sub = "\(Self.label(for: s.tool)) · \(Self.duration(now - s.workStart))"
@@ -718,7 +731,7 @@ final class StatusModel {
                 sub = "Editing files · \(Self.duration(t))"
             }
             // A new spinner verb every few seconds, starting somewhere different each prompt.
-            let seed = Int(working.first?.workStart ?? 0) % SpinnerVerbs.all.count
+            let seed = Int(w.first?.workStart ?? 0) % SpinnerVerbs.all.count
             let verb = SpinnerVerbs.all[(seed + Int(t / 3.2) * 11) % SpinnerVerbs.all.count]  // 11 is coprime with the count, so every verb comes up
             var s = Scene(mood: .working, t: t, title: verb + dots, subtitle: sub)
             s.tool = previewTool ?? (isPreview ? .build : ToolKind.of(w.first?.tool ?? ""))
@@ -740,7 +753,7 @@ final class StatusModel {
             return s
         case .done:
             var sub = "All finished"
-            if let s = done.max(by: { $0.since < $1.since }), !isPreview, s.workStart > 0, s.since > s.workStart {
+            if let s = done.first(where: { $0.id == mainId }) ?? done.max(by: { $0.since < $1.since }), !isPreview, s.workStart > 0, s.since > s.workStart {
                 sub = "Finished in \(Self.duration(s.since - s.workStart))"
             }
             return Scene(mood: .done, t: t, title: "Done!", subtitle: sub)
