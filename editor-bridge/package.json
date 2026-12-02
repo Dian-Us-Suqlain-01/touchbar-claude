@@ -1,0 +1,12 @@
+{
+  "name": "bridge",
+  "displayName": "Touchbar Claude Bridge",
+  "description": "Lets Touchbar Claude bring a Claude session's terminal tab forward when you tap its buddy.",
+  "publisher": "touchbarclaude",
+  "version": "0.0.1",
+  "license": "MIT",
+  "engines": { "vscode": "^1.74.0" },
+  "categories": ["Other"],
+  "activationEvents": ["onUri"],
+  "main": "./extension.js"
+}

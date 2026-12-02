@@ -211,15 +211,32 @@ enum TerminalTyper {
 enum EditorWindows {
     private static let schemes = ["com.microsoft.VSCode": "vscode", "com.microsoft.VSCodeInsiders": "vscode-insiders",
                                   "com.todesktop.230313mzl4w4u92": "cursor", "com.exafunction.windsurf": "windsurf",
-                                  "com.vscodium": "vscodium"]
+                                  "com.vscodium": "vscodium", "com.google.antigravity-ide": "antigravity-ide"]
     private static var asked = false
 
     static func isEditor(_ bundle: String) -> Bool { schemes[bundle] != nil }
 
+    /// Each editor's extensions folder under the home folder, to see if the bridge is installed.
+    private static let extensionFolders = ["com.microsoft.VSCode": ".vscode", "com.microsoft.VSCodeInsiders": ".vscode-insiders",
+                                           "com.todesktop.230313mzl4w4u92": ".cursor", "com.exafunction.windsurf": ".windsurf",
+                                           "com.vscodium": ".vscode-oss", "com.google.antigravity-ide": ".antigravity-ide"]
+
+    /// Asks the Touchbar Claude Bridge extension to show the integrated terminal whose shell is one of
+    /// `pids` (comma-separated). Does nothing when the bridge isn't installed in that editor, so the
+    /// editor doesn't offer to find a missing extension.
+    static func showTerminal(pids: String, bundle: String) {
+        guard !pids.isEmpty, let scheme = schemes[bundle], let folder = extensionFolders[bundle] else { return }
+        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("\(folder)/extensions")
+        let installed = (try? FileManager.default.contentsOfDirectory(atPath: dir.path))?
+            .contains { $0.lowercased().hasPrefix("touchbarclaude.bridge-") } ?? false
+        guard installed, let url = URL(string: "\(scheme)://touchbarclaude.bridge/focus?pids=\(pids)") else { return }
+        NSWorkspace.shared.open(url)
+    }
+
     /// Each editor's settings folder name under ~/Library/Application Support.
     private static let supportFolders = ["com.microsoft.VSCode": "Code", "com.microsoft.VSCodeInsiders": "Code - Insiders",
                                          "com.todesktop.230313mzl4w4u92": "Cursor", "com.exafunction.windsurf": "Windsurf",
-                                         "com.vscodium": "VSCodium"]
+                                         "com.vscodium": "VSCodium", "com.google.antigravity-ide": "Antigravity IDE"]
 
     /// The open window holding `cwd`: the folder (or workspace file) of the window whose folder is
     /// `cwd` or the closest one above it, from the editor's own list of open windows. Asking the editor

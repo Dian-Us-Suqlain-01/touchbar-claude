@@ -31,6 +31,20 @@ fi
 
 ./make-signing-cert.sh >/dev/null 2>&1 || echo "Couldn't create the local signing certificate; macOS may ask for Accessibility again after rebuilds."
 ./build.sh
+
+# The bridge extension lets a tap pick the right terminal tab inside an editor window.
+./editor-bridge/build-vsix.sh
+for cli in \
+  "/Applications/Antigravity IDE.app/Contents/Resources/app/bin/antigravity-ide" \
+  "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code" \
+  "/Applications/Visual Studio Code - Insiders.app/Contents/Resources/app/bin/code-insiders" \
+  "/Applications/Cursor.app/Contents/Resources/app/bin/cursor" \
+  "/Applications/Windsurf.app/Contents/Resources/app/bin/windsurf" \
+  "/Applications/VSCodium.app/Contents/Resources/app/bin/codium"; do
+  [ -x "$cli" ] || continue
+  "$cli" --install-extension build/touchbarclaude-bridge.vsix --force >/dev/null 2>&1 \
+    && echo "Bridge installed in $(basename "$cli")" || echo "Couldn't install the bridge with $cli"
+done
 mkdir -p "$HOOK_DIR"
 cp hooks/claudebar-hook.sh "$HOOK_DIR/claudebar-hook.sh"
 chmod +x "$HOOK_DIR/claudebar-hook.sh"

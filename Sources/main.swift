@@ -495,6 +495,14 @@ final class StatusModel {
         guard EditorWindows.isEditor(bundle) else { activate(); return }
         let lines = Self.metaLines(sid)
         let cwd = lines.count > 1 ? lines[1] : ""
+        // Several sessions can share one window as terminal tabs: once the window is in front, the
+        // bridge extension (editor-bridge/) shows the tab running this session's Claude.
+        defer {
+            let pids = lines.count > 3 ? lines[3].split(separator: " ").joined(separator: ",") : ""
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                EditorWindows.showTerminal(pids: pids, bundle: bundle)
+            }
+        }
         if EditorWindows.raise(app, matching: EditorWindows.names(project: lines.count > 4 ? lines[4] : "", cwd: cwd)) {
             activate()
         } else if let window = EditorWindows.openWindow(for: cwd, bundle: bundle), let appURL = app.bundleURL {
