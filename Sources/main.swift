@@ -101,6 +101,7 @@ final class StatusModel {
     private var previewTool: ToolKind?
     private var previewReaction: (kind: ReactionKind, start: Double)?
     private var buddiesPreview: Double?
+    private var outfitPreview: Double?
     /// The session the big mascot is about (a running one when there is one), and each session's colour.
     private var mainId: String?
     /// The session you picked by tapping its buddy: it stays the big mascot until it ends, giving way
@@ -113,6 +114,16 @@ final class StatusModel {
         return live.first { $0.id == p }
     }
     private var colors: [String: Int]?
+    /// Per running session: its to-dos, git changes, cost (read each poll), and whether Allow / Deny /
+    /// Stop can reach it (a terminal session in Terminal, iTerm2 or an editor with the bridge).
+    private var extras: [String: SessionExtras] = [:]
+    private var answerable: Set<String> = []
+    /// Each session's cost and output tokens when its current reply began, for "this reply" figures.
+    private var costBase: [String: (work: Double, cost: Double, tokens: Int)] = [:]
+    /// The session the bar's buttons act on, as last drawn.
+    private var buttonSid: String?
+    private var toast: (text: String, until: Double)?
+    private var levelUp: (level: Int, at: Double)?
     private static let colorDir = dir.deletingLastPathComponent().appendingPathComponent("colors")
 
     func tick() {
@@ -128,6 +139,9 @@ final class StatusModel {
         sessions = Self.readSessions()
         live = sessions.filter { Self.hostApp(of: $0.id) != nil }
         events = Self.readEvents(for: sessions)
+        extras = Dictionary(uniqueKeysWithValues: live.map { ($0.id, SessionExtras.read($0.id)) })
+        answerable = Set(live.filter { Self.canAnswer($0.id) }.map(\.id))
+        updateCostBase()
         playSounds()
         followFocus()
         let couldJump = canJump
@@ -249,7 +263,7 @@ final class StatusModel {
     }
 
     func startPreview(_ m: Mood, warning: Warning? = nil) {
-        previewTool = nil; previewReaction = nil; buddiesPreview = nil
+        previewTool = nil; previewReaction = nil; buddiesPreview = nil; outfitPreview = nil
         if m == .waiting { SoundFX.needsYou.play() }
         if m == .done { SoundFX.done.play() }
         preview = (m, warning, CACurrentMediaTime() + (m == .done ? 20 : 12))
@@ -260,7 +274,7 @@ final class StatusModel {
 
     private func endPreview() {
         preview = nil
-        previewTool = nil; previewReaction = nil; buddiesPreview = nil
+        previewTool = nil; previewReaction = nil; buddiesPreview = nil; outfitPreview = nil
         wake()
     }
 
@@ -273,6 +287,18 @@ final class StatusModel {
         startPreview(.working)
         previewReaction = (kind, CACurrentMediaTime())
         (kind == .oops ? SoundFX.oops : SoundFX.win).play()
+    }
+
+    /// Tries on every outfit, two seconds each.
+    func previewOutfits() {
+        startPreview(.idle)
+        outfitPreview = CACurrentMediaTime()
+    }
+
+    func previewLevelUp() {
+        startPreview(.idle)
+        levelUp = (Progress.level + 1, CACurrentMediaTime())
+        SoundFX.win.play()
     }
 
     func previewBuddies() {
@@ -317,6 +343,121 @@ final class StatusModel {
         else if kinds.contains(.oops) { SoundFX.oops.play() }
         else if changed.contains("done") { SoundFX.done.play() }
         else if !kinds.isEmpty { SoundFX.win.play() }
+        if changed.contains("waiting") { Haptics.nudge() }
+        earnXP(before: before, kinds: kinds)
+    }
+
+    /// XP: +2 a finished reply, +5 passing tests, +10 a commit (plus the daily streak bonus).
+    private func earnXP(before: [String: String], kinds: [ReactionKind]) {
+        for s in sessions where s.state == "working" && before[s.id] != "working" && before[s.id] != "waiting" {
+            Progress.countPrompt()
+        }
+        let finished = sessions.filter { $0.state == "done" && before[$0.id] == "working" }.count
+        let points = 2 * finished + 5 * kinds.filter { $0 == .tests }.count + 10 * kinds.filter { $0 == .commit }.count
+        guard points > 0, let level = Progress.add(points) else { return }
+        levelUp = (level, CACurrentMediaTime())
+        SoundFX.win.play()
+        onAlert?()
+    }
+
+    // MARK: Cost of the current reply
+
+    private func updateCostBase() {
+        for s in live {
+            guard let cost = extras[s.id]?.cost else { continue }
+            if costBase[s.id]?.work != s.workStart {
+                costBase[s.id] = (s.workStart, cost, extras[s.id]?.outputTokens ?? 0)
+            }
+        }
+        let ids = Set(live.map(\.id))
+        costBase = costBase.filter { ids.contains($0.key) }
+    }
+
+    /// What the session's current (or just finished) reply has cost so far, and its output tokens.
+    private func replyCost(_ s: Session) -> (cost: Double, tokens: Int)? {
+        guard let base = costBase[s.id], base.work == s.workStart, let cost = extras[s.id]?.cost else { return nil }
+        return (max(0, cost - base.cost), max(0, (extras[s.id]?.outputTokens ?? 0) - base.tokens))
+    }
+
+    private func costText(_ s: Session) -> String? {
+        guard let r = replyCost(s), r.cost >= 0.01 || r.tokens > 0 else { return nil }
+        var parts: [String] = []
+        if r.cost >= 0.01 { parts.append(Money.cost(r.cost)) }
+        if r.tokens > 0 { parts.append(Money.tokens(r.tokens)) }
+        return parts.joined(separator: " · ")
+    }
+
+    // MARK: Allow / Deny / Stop from the bar
+
+    /// A terminal session (not the VS Code panel or the Claude app) in Terminal, iTerm2, or an
+    /// editor with the bridge, so a key press reaches it.
+    private static func canAnswer(_ sid: String) -> Bool {
+        let lines = metaLines(sid)
+        let entry = lines.count > 7 ? lines[7] : ""
+        guard entry.isEmpty || entry == "cli", let app = hostApp(of: sid) else { return false }
+        let bundle = app.bundleIdentifier ?? ""
+        return TerminalTyper.canFocus(bundle) || (EditorWindows.isEditor(bundle) && EditorWindows.bridgeInstalled(bundle))
+    }
+
+    /// A tap on Allow, Deny or Stop.
+    func answer(_ b: BarButton) {
+        guard let sid = buttonSid else { return }
+        let need = b == .stop ? "working" : "waiting"
+        let said = b == .allow ? "Allowed" : b == .deny ? "Denied" : "Stopped"
+        press(b == .allow ? .enter : .esc, in: sid, whileState: need) { [weak self] text in
+            self?.toast = (text ?? said, CACurrentMediaTime() + 3)
+            self?.wake()
+        }
+    }
+
+    enum SessionKey { case enter, esc
+        var code: CGKeyCode { self == .enter ? 36 : 53 }
+        var name: String { self == .enter ? "enter" : "esc" }
+    }
+
+    /// Presses a key in a session's terminal, only while it is still in `state` (so Allow can never
+    /// land on the prompt input, nor Stop on a session that has finished). `report(nil)` when sent.
+    private func press(_ key: SessionKey, in sid: String, whileState state: String, report: @escaping (String?) -> Void) {
+        let stillThere = { Self.readSessions().first { $0.id == sid }?.state == state }
+        guard stillThere() else { return report(state == "waiting" ? "Already answered" : "Claude already stopped") }
+        guard let app = Self.hostApp(of: sid) else { return report("That session has ended") }
+        let bundle = app.bundleIdentifier ?? "", name = app.localizedName ?? "its app"
+        let lines = Self.metaLines(sid)
+        if EditorWindows.isEditor(bundle) {
+            guard EditorWindows.bridgeInstalled(bundle) else { return report("Run ./install.sh to add the bridge to \(name)") }
+            let pids = lines.count > 3 ? lines[3].split(separator: " ").joined(separator: ",") : ""
+            bringForward(sid)                  // so you see what you answered
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                guard stillThere() else { return report(state == "waiting" ? "Already answered" : "Claude already stopped") }
+                EditorWindows.sendKey(key.name, pids: pids, bundle: bundle)
+                report(nil)
+            }
+        } else if TerminalTyper.canFocus(bundle), let pid = Self.claudePid(of: sid), let tty = TerminalTyper.tty(of: pid) {
+            guard KeyTyper.allowed else {
+                KeyTyper.requestAccess()
+                return report("Allow Touchbar Claude in Accessibility settings")
+            }
+            TerminalTyper.focus(tty: tty, in: bundle) { ok in
+                guard ok else { return report("Couldn't find that \(name) tab") }
+                // Only press once that app is really in front, so the key never lands somewhere else.
+                func attempt(_ n: Int) {
+                    if NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                            guard stillThere() else { return report("Already answered") }
+                            KeyTyper.press(key.code)
+                            report(nil)
+                        }
+                    } else if n < 20 {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { attempt(n + 1) }
+                    } else {
+                        report("Couldn't bring \(name) to the front")
+                    }
+                }
+                attempt(0)
+            }
+        } else {
+            report("Answer it in \(name)")
+        }
     }
 
     private func sessionMood(_ s: Session) -> Mood {
@@ -414,9 +555,18 @@ final class StatusModel {
         let here = live.filter { Self.hostApp(of: $0.id)?.processIdentifier == front.processIdentifier }
         guard !here.isEmpty else { return }
         let title = EditorWindows.focusedTitle(front.processIdentifier) ?? ""
-        let key = "\(front.processIdentifier)|\(title)"
+        let terminal = EditorWindows.isEditor(bundle) ? EditorWindows.focusedTerminal() : nil
+        let key = "\(front.processIdentifier)|\(title)|\(terminal?.pid ?? 0)"
         guard key != lastFocus else { return }
         lastFocus = key
+        // The terminal you switched to in an editor (reported by the bridge) names its session exactly.
+        if let pid = terminal?.pid, let s = here.first(where: {
+            let m = Self.metaLines($0.id)
+            return m.count > 3 && m[3].split(separator: " ").contains { Int($0) == pid }
+        }) {
+            pick(s.id)
+            return
+        }
         if EditorWindows.isEditor(bundle) {
             let parts = EditorWindows.titleParts(title)
             // The most specific match: the session's own folder beats its project, which beats a folder above it.
@@ -613,6 +763,7 @@ final class StatusModel {
                 // Lines 5-6 come from the hook; a session last seen by an older hook only has its folder.
                 info.project = lines.count > 5 ? lines[4] : (lines[1] as NSString).lastPathComponent
                 info.branch = lines.count > 5 ? lines[5] : ""
+                info.diff = (extras[sid] ?? SessionExtras.read(sid)).diffText ?? ""
                 d = info
             }
         }
@@ -735,7 +886,54 @@ final class StatusModel {
 
     // MARK: Text for the bar
 
-    func scene() -> Scene {
+    func scene() -> Scene { decorate(baseScene()) }
+
+    /// Outfit, buttons, level-ups and short notices on top of the scene.
+    private func decorate(_ base: Scene) -> Scene {
+        var s = base
+        let now = CACurrentMediaTime()
+        s.outfit = Outfit.current(mood: s.mood, reading: s.mood == .working && s.tool == .read, napping: s.nap != nil)
+        if let start = outfitPreview, preview != nil {
+            let looks: [(String, Outfit)] = [
+                ("Level 2 · a cap", Outfit(hat: .cap)),
+                ("Level 4 · shades", Outfit(hat: .cap, shades: true)),
+                ("Level 6 · a bow tie", Outfit(hat: .cap, shades: true, bowTie: true)),
+                ("Level 8 · a crown", Outfit(hat: .crown, shades: true, bowTie: true)),
+                ("Mornings · coffee", Outfit(mug: true)),
+                ("After midnight · a nightcap", Outfit(hat: .nightcap)),
+                ("Level-up days · a party hat", Outfit(hat: .party)),
+            ]
+            let look = looks[Int((now - start) / 1.7) % looks.count]
+            s.outfit = look.1
+            s.title = "Outfits"; s.subtitle = look.0
+        }
+        buttonSid = nil
+        if preview == nil && !s.roaming && stretchOffer == nil && s.nap == nil {
+            if s.mood == .waiting, let f = focusSession, f.state == "waiting", answerable.contains(f.id) {
+                s.buttons = [.allow, .deny]
+                buttonSid = f.id
+                if let ask = extras[f.id]?.askSummary, !ask.isEmpty { s.subtitle = ask }   // what it's asking to do
+                s.buddies = Array(s.buddies.prefix(2))                                    // the buttons need the room
+            } else if s.mood == .working, s.reaction == nil, let id = mainId,
+                      working.contains(where: { $0.id == id }), answerable.contains(id) {
+                s.buttons = [.stop]
+                buttonSid = id
+            }
+        }
+        if let l = levelUp {
+            if now - l.at < 6, s.mood != .waiting {
+                s.title = "Level up!"
+                s.subtitle = "Level \(l.level)" + (Progress.unlock(at: l.level).map { " · unlocked \($0)" } ?? "")
+                s.roaming = false
+            } else if now - l.at >= 6 { levelUp = nil }
+        }
+        if let t = toast {
+            if now < t.until { s.subtitle = t.text; s.roaming = false } else { toast = nil }
+        }
+        return s
+    }
+
+    private func baseScene() -> Scene {
         var s = moodScene()
         if !s.roaming { s.buddies = buddies() }
         if preview == nil {
@@ -816,8 +1014,10 @@ final class StatusModel {
             let w = working.sorted { ($0.id == mainId ? 1 : 0, $0.updated) > ($1.id == mainId ? 1 : 0, $1.updated) }
             var sub: String
             if let s = w.first, !isPreview {
-                sub = "\(Self.label(for: s.tool)) · \(Self.duration(now - s.workStart))"
+                // Claude's to-do progress when it keeps a list, else what it's doing.
+                sub = "\(extras[s.id]?.todoText ?? Self.label(for: s.tool)) · \(Self.duration(now - s.workStart))"
                 if w.count > 1 { sub += " · \(w.count) sessions" }
+                if let cost = costText(s) { sub += " · \(cost)" }
             } else {
                 sub = "Editing files · \(Self.duration(t))"
             }
@@ -846,6 +1046,8 @@ final class StatusModel {
             var sub = "All finished"
             if let s = done.first(where: { $0.id == mainId }) ?? done.max(by: { $0.since < $1.since }), !isPreview, s.workStart > 0, s.since > s.workStart {
                 sub = "Finished in \(Self.duration(s.since - s.workStart))"
+                if let cost = costText(s) { sub += " · \(cost)" }
+                if let diff = extras[s.id]?.diffText { sub += " · \(diff)" }
             }
             return Scene(mood: .done, t: t, title: "Done!", subtitle: sub)
         }
@@ -899,7 +1101,7 @@ enum SpinnerVerbs {
 
 // MARK: - Sound effects (macOS system sounds, off until turned on in the menu)
 
-enum SoundFX {
+enum SoundFX: String, CaseIterable {
     case needsYou, done, win, oops
 
     static var enabled: Bool {
@@ -908,15 +1110,52 @@ enum SoundFX {
     }
     private static var playing: NSSound?        // keeps the sound alive until it finishes
 
-    func play() {
-        guard Self.enabled else { return }
-        let (name, volume): (String, Float)
+    var title: String {
         switch self {
-        case .needsYou: (name, volume) = ("Glass", 0.5)
-        case .done: (name, volume) = ("Hero", 0.45)
-        case .win: (name, volume) = ("Pop", 0.6)
-        case .oops: (name, volume) = ("Funk", 0.35)
+        case .needsYou: return "Needs you"
+        case .done: return "Done"
+        case .win: return "Commit or tests passed"
+        case .oops: return "Oops"
         }
+    }
+
+    /// Every macOS system sound, for picking one per event.
+    static let systemSounds = ["Basso", "Blow", "Bottle", "Frog", "Funk", "Glass", "Hero", "Morse",
+                               "Ping", "Pop", "Purr", "Sosumi", "Submarine", "Tink"]
+
+    /// Sound packs: a sound and volume for each event (needs you, done, win, oops).
+    enum Pack: String, CaseIterable {
+        case classic, quiet, retro, silly
+        var title: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+        var sounds: [SoundFX: (String, Float)] {
+            switch self {
+            case .classic: return [.needsYou: ("Glass", 0.5), .done: ("Hero", 0.45), .win: ("Pop", 0.6), .oops: ("Funk", 0.35)]
+            case .quiet: return [.needsYou: ("Tink", 0.35), .done: ("Purr", 0.3), .win: ("Pop", 0.3), .oops: ("Bottle", 0.25)]
+            case .retro: return [.needsYou: ("Morse", 0.45), .done: ("Ping", 0.45), .win: ("Blow", 0.5), .oops: ("Basso", 0.35)]
+            case .silly: return [.needsYou: ("Submarine", 0.5), .done: ("Frog", 0.5), .win: ("Sosumi", 0.5), .oops: ("Funk", 0.4)]
+            }
+        }
+    }
+
+    static var pack: Pack {
+        get { Pack(rawValue: UserDefaults.standard.string(forKey: "soundPack") ?? "") ?? .classic }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: "soundPack") }
+    }
+
+    /// A sound picked for this event in the menu, else nil (the pack's).
+    var override: String? {
+        get { UserDefaults.standard.string(forKey: "sound.\(rawValue)") }
+        nonmutating set { UserDefaults.standard.set(newValue, forKey: "sound.\(rawValue)") }
+    }
+
+    var sound: (name: String, volume: Float) {
+        let fromPack = Self.pack.sounds[self] ?? ("Pop", 0.5)
+        return (override ?? fromPack.0, fromPack.1)
+    }
+
+    func play(force: Bool = false) {
+        guard Self.enabled || force else { return }
+        let (name, volume) = sound
         guard let sound = NSSound(named: NSSound.Name(name))?.copy() as? NSSound else { return }
         sound.volume = volume
         Self.playing?.stop()
@@ -1176,6 +1415,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
                 self.fullView.detailsTap(x)
             } else if self.model.offeringStretch, let minutes = StretchPrompt.minutes(at: x, in: self.fullView.bounds) {
                 self.model.chooseStretch(minutes: minutes)
+            } else if let b = BarButtons.button(at: x) {
+                self.model.answer(b)                            // Allow / Deny / Stop
             } else if let sid = Renderer.buddy(at: x) {
                 if !sid.isEmpty { self.model.jump(to: sid) }   // preview buddies have no session
             } else {
@@ -1438,9 +1679,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         let auto = menu.addItem(withTitle: "Pop up when status changes", action: #selector(toggleAuto(_:)), keyEquivalent: "")
         auto.target = self
         auto.state = autoShow ? .on : .off
-        let sound = menu.addItem(withTitle: "Sound effects", action: #selector(toggleSound(_:)), keyEquivalent: "")
-        sound.target = self
-        sound.state = SoundFX.enabled ? .on : .off
+        let sounds = menu.addItem(withTitle: "Sounds", action: nil, keyEquivalent: "")
+        menu.setSubmenu(soundsMenu(), for: sounds)
+        let haptic = menu.addItem(withTitle: "Trackpad tap when Claude needs you", action: #selector(toggleHaptics(_:)), keyEquivalent: "")
+        haptic.target = self
+        haptic.state = Haptics.enabled ? .on : .off
+        let outfits = menu.addItem(withTitle: "Outfits and levels", action: #selector(toggleOutfits(_:)), keyEquivalent: "")
+        outfits.target = self
+        outfits.state = Progress.outfitsOn ? .on : .off
         let bright = menu.addItem(withTitle: "Brighter display", action: #selector(toggleBright(_:)), keyEquivalent: "")
         bright.target = self
         bright.state = Brightness.on ? .on : .off
@@ -1487,6 +1733,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             it.target = self
             it.representedObject = key
         }
+        previewMenu.addItem(.separator())
+        previewMenu.addItem(withTitle: "Level up", action: #selector(previewLevelUp), keyEquivalent: "").target = self
+        previewMenu.addItem(withTitle: "Outfits", action: #selector(previewOutfits), keyEquivalent: "").target = self
         let p = menu.addItem(withTitle: "Preview animation", action: nil, keyEquivalent: "")
         menu.setSubmenu(previewMenu, for: p)
         menu.addItem(.separator())
@@ -1520,6 +1769,68 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         SoundFX.enabled.toggle()
         sender.state = SoundFX.enabled ? .on : .off
         SoundFX.done.play()             // a sample, so you know what it sounds like
+    }
+
+    /// Sounds ▸ on/off, a pack, and a sound of your own for each moment.
+    private func soundsMenu() -> NSMenu {
+        let m = NSMenu()
+        let on = m.addItem(withTitle: "Sound effects", action: #selector(toggleSound(_:)), keyEquivalent: "")
+        on.target = self
+        on.state = SoundFX.enabled ? .on : .off
+        m.addItem(.separator())
+        for pack in SoundFX.Pack.allCases {
+            let it = m.addItem(withTitle: "\(pack.title) pack", action: #selector(pickPack(_:)), keyEquivalent: "")
+            it.target = self
+            it.representedObject = pack.rawValue
+            it.state = SoundFX.pack == pack ? .on : .off
+        }
+        m.addItem(.separator())
+        for fx in SoundFX.allCases {
+            let sub = NSMenu()
+            let def = sub.addItem(withTitle: "From the pack", action: #selector(pickSound(_:)), keyEquivalent: "")
+            def.target = self
+            def.representedObject = [fx.rawValue, ""]
+            def.state = fx.override == nil ? .on : .off
+            sub.addItem(.separator())
+            for name in SoundFX.systemSounds {
+                let it = sub.addItem(withTitle: name, action: #selector(pickSound(_:)), keyEquivalent: "")
+                it.target = self
+                it.representedObject = [fx.rawValue, name]
+                it.state = fx.override == name ? .on : .off
+            }
+            let item = m.addItem(withTitle: fx.title, action: nil, keyEquivalent: "")
+            m.setSubmenu(sub, for: item)
+        }
+        return m
+    }
+
+    @objc private func pickPack(_ sender: NSMenuItem) {
+        guard let pack = SoundFX.Pack(rawValue: sender.representedObject as? String ?? "") else { return }
+        SoundFX.pack = pack
+        sender.menu?.items.forEach { if $0.action == #selector(pickPack(_:)) { $0.state = $0 === sender ? .on : .off } }
+        SoundFX.needsYou.play(force: true)   // a sample
+    }
+
+    @objc private func pickSound(_ sender: NSMenuItem) {
+        guard let pair = sender.representedObject as? [String], pair.count == 2, let fx = SoundFX(rawValue: pair[0]) else { return }
+        fx.override = pair[1].isEmpty ? nil : pair[1]
+        sender.menu?.items.forEach { $0.state = $0 === sender ? .on : .off }
+        fx.play(force: true)
+    }
+
+    @objc private func previewLevelUp() { showStatus(); model.previewLevelUp() }
+    @objc private func previewOutfits() { showStatus(); model.previewOutfits() }
+
+    @objc private func toggleHaptics(_ sender: NSMenuItem) {
+        Haptics.enabled.toggle()
+        sender.state = Haptics.enabled ? .on : .off
+        Haptics.nudge()
+    }
+
+    @objc private func toggleOutfits(_ sender: NSMenuItem) {
+        Progress.outfitsOn.toggle()
+        sender.state = Progress.outfitsOn ? .on : .off
+        model.wake()
     }
 
     @objc private func previewReacting(_ sender: NSMenuItem) {

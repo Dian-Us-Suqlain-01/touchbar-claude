@@ -286,6 +286,12 @@ enum StatsRenderer {
             row.chip("ACCOUNT", "logged out", dim: true)
         }
 
+        // Your mascot's level, how far to the next, and the day streak.
+        if Progress.outfitsOn {
+            let streak = Progress.liveStreak
+            row.chip(streak > 1 ? "LEVEL · 🔥\(streak) DAYS" : "LEVEL", "\(Progress.level)", gauge: Progress.progress, gaugeWidth: 28)
+        }
+
         // Plan usage: account-wide, so shown even for Claude app sessions.
         if let u {
             func limit(_ name: String, _ used: Double, _ reset: Double, joined: Bool) {

@@ -80,6 +80,8 @@ struct Scene {
     var buddies: [Buddy] = []        // the other running sessions
     var color = 0                    // the session's colour (SessionColor index)
     var pinned = false               // locked on the main stage: shows a pin badge
+    var buttons: [BarButton] = []    // Allow / Deny on a permission prompt, Stop while working
+    var outfit = Outfit()            // hats, shades, bow tie, coffee: from levels and the time of day
 }
 
 // MARK: - Geometry & palette
@@ -599,10 +601,15 @@ enum Renderer {
         let roamSpan = max(0, (bounds.maxX - x0) / s - 125)
 
         let buddyArea = compact ? 0 : buddiesWidth(scene.buddies.count)
+        let buttonArea = compact ? 0 : BarButtons.width(scene.buttons)
         if !compact && !scene.roaming && !(scene.slideFrom > 0 && scene.t < slideTime) {
-            drawText(scene, x: bounds.minX + 8 + 22 * s0 + 206 * s0 + 10, maxX: bounds.maxX - 6 - buddyArea, bounds: bounds)
+            drawText(scene, x: bounds.minX + 8 + 22 * s0 + 206 * s0 + 10, maxX: bounds.maxX - 6 - buddyArea - buttonArea, bounds: bounds)
         }
-        if !compact { drawBuddies(c, bounds: bounds, scene.buddies) }
+        if !compact {
+            drawBuddies(c, bounds: bounds, scene.buddies)
+            if scene.buttons.isEmpty { BarButtons.clear() }
+            else { BarButtons.draw(c, scene.buttons, maxX: bounds.maxX - 2 - buddyArea, bounds: bounds) }
+        }
         if !compact && scene.pinned { drawPinBadge(c, at: CGPoint(x: bounds.minX + 2, y: bounds.minY + 2)) }
 
         c.saveGState()
@@ -610,7 +617,9 @@ enum Renderer {
         c.translateBy(x: x0, y: bounds.minY - top * s)
         c.scaleBy(x: s, y: s)
         C.clay = SessionColor.cg(scene.color)
+        wearing = scene.outfit
         drawStage(c, scene, compact: compact, roamSpan: roamSpan)
+        wearing = Outfit()               // buddies don't dress up
         C.clay = SessionColor.cg(0)
         c.restoreGState()
         if !compact && scene.mood == .idle { mascotCentre = x0 + (idleX + G.body.midX) * s }
@@ -803,8 +812,11 @@ enum Renderer {
         c.fill(G.body)
         drawEyes(c, p)
         bodyProp?(c)
+        drawOutfit(c)
         if let prop {
             c.saveGState(); applyArm(c, p.rArm, pivot: G.rPivot); prop(c); c.restoreGState()
+        } else if wearing.mug && !p.rArmHidden {
+            c.saveGState(); applyArm(c, p.rArm, pivot: G.rPivot); drawMug(c); c.restoreGState()
         }
         c.restoreGState()
         c.restoreGState()
@@ -1080,6 +1092,91 @@ enum Renderer {
         }
         c.beginPath(); c.addRects(rects); c.fillPath()
         c.restoreGState()
+    }
+
+    // MARK: Outfits (levels and time of day; drawn in body space so they move along)
+
+    private static var wearing = Outfit()
+
+    /// Fills a pixel glyph ("#" cells) at `x`, `y` with cells `px` wide.
+    private static func pixels(_ c: CGContext, _ glyph: [String], x: CGFloat, y: CGFloat, px: CGFloat, _ color: (Character) -> CGColor?) {
+        for (r, row) in glyph.enumerated() {
+            for (col, ch) in row.enumerated() {
+                guard let fill = color(ch) else { continue }
+                c.setFillColor(fill)
+                c.fill(CGRect(x: x + CGFloat(col) * px, y: y + CGFloat(r) * px, width: px + 0.2, height: px + 0.2))
+            }
+        }
+    }
+
+    private static func drawOutfit(_ c: CGContext) {
+        let o = wearing
+        if o.shades {
+            c.setFillColor(C.ink)
+            c.fill(CGRect(x: 14, y: 10, width: 23, height: 14))
+            c.fill(CGRect(x: 70, y: 10, width: 23, height: 14))
+            c.fill(CGRect(x: 37, y: 12, width: 33, height: 3))
+            c.setFillColor(CGColor(gray: 1, alpha: 0.45))
+            c.fill(CGRect(x: 17, y: 12, width: 5, height: 3))
+            c.fill(CGRect(x: 73, y: 12, width: 5, height: 3))
+        }
+        if o.bowTie {
+            let red = rgb(0xE8665C), knot = rgb(0xB8443C)
+            pixels(c, ["#.....#", "##.k.##", "###k###", "##.k.##", "#.....#"], x: 43, y: 42, px: 3) {
+                $0 == "#" ? red : $0 == "k" ? knot : nil
+            }
+        }
+        switch o.hat {
+        case .none: break
+        case .cap:
+            let navy = rgb(0x3B5BA5), peak = rgb(0x2C4580)
+            c.setFillColor(navy)
+            c.fill(CGRect(x: 22, y: -11, width: 62, height: 11))
+            c.fill(CGRect(x: 30, y: -15, width: 46, height: 4))
+            c.setFillColor(peak)
+            c.fill(CGRect(x: 62, y: -3, width: 44, height: 4))           // the peak, out to the right
+            c.setFillColor(C.paper)
+            c.fill(CGRect(x: 50, y: -18, width: 6, height: 3))           // button on top
+        case .crown:
+            pixels(c, ["#....#....#", "##..###..##", "###########", "#####r#####"], x: 27, y: -16, px: 4.8) {
+                $0 == "#" ? C.gold : $0 == "r" ? rgb(0xE8665C) : nil
+            }
+        case .nightcap:
+            let cap = rgb(0x5B6FD6)
+            c.setFillColor(cap)
+            c.fill(CGRect(x: 18, y: -11, width: 72, height: 6))
+            c.fill(CGRect(x: 32, y: -16, width: 60, height: 5))
+            c.fill(CGRect(x: 60, y: -20, width: 40, height: 4))
+            c.fill(CGRect(x: 96, y: -16, width: 8, height: 6))          // droops over the right side
+            c.setFillColor(C.paper)
+            c.fill(CGRect(x: 14, y: -5, width: 80, height: 5))            // white trim
+            c.fill(CGRect(x: 100, y: -11, width: 9, height: 9))          // pom-pom
+        case .party:
+            for i in 0..<5 {
+                let half = CGFloat(15 - i * 3)
+                c.setFillColor(i % 2 == 0 ? C.ribbon : C.gold)
+                c.fill(CGRect(x: 53.5 - half, y: CGFloat(-4 * (i + 1)), width: half * 2, height: 4.2))
+            }
+            c.setFillColor(C.paper)
+            c.fill(CGRect(x: 51, y: -21, width: 5, height: 2))
+        }
+    }
+
+    /// A mug of coffee in the right hand (arm space; the hand is around x 98...116, y 26...42), steaming.
+    private static func drawMug(_ c: CGContext) {
+        c.setFillColor(C.paper)
+        c.fill(CGRect(x: 101, y: 22, width: 13, height: 15))
+        c.fill(CGRect(x: 114, y: 25, width: 4, height: 2.5))
+        c.fill(CGRect(x: 116, y: 25, width: 2.5, height: 8))
+        c.fill(CGRect(x: 114, y: 30.5, width: 4, height: 2.5))
+        c.setFillColor(rgb(0x6B4226))
+        c.fill(CGRect(x: 102.5, y: 23, width: 10, height: 2.5))
+        let t = CACurrentMediaTime()
+        for i in 0..<2 {
+            let k = CGFloat(fmod(t / 1.6 + Double(i) / 2, 1))
+            c.setFillColor(CGColor(gray: 1, alpha: 0.5 * (1 - k)))
+            c.fill(CGRect(x: 104 + CGFloat(i) * 5 + 2 * sin(k * 6), y: 18 - 14 * k, width: 2.5, height: 3))
+        }
     }
 
     // MARK: Petting

@@ -50,6 +50,7 @@ cp hooks/claudebar-hook.sh "$HOOK_DIR/claudebar-hook.sh"
 chmod +x "$HOOK_DIR/claudebar-hook.sh"
 cp hooks/claudebar-statusline.sh "$HOOK_DIR/claudebar-statusline.sh"
 chmod +x "$HOOK_DIR/claudebar-statusline.sh"
+cp hooks/claudebar-todos.py "$HOOK_DIR/claudebar-todos.py"
 
 [ -f "$SETTINGS" ] && cp "$SETTINGS" "$SETTINGS.claudebar-backup"
 python3 - "$SETTINGS" <<'PY'

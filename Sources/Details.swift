@@ -9,6 +9,7 @@ struct SessionDetails: Equatable {
     var lastReply: Date?
     var project = ""
     var branch = ""
+    var diff = ""             // "+120 −34": uncommitted changes in the session's repo
 
     var modelName: String { Self.prettyModel(model) }
 
@@ -248,6 +249,7 @@ enum DetailsRenderer {
         // No plan usage (e.g. API billing): show what the session has cost instead.
         if l?.fiveHour == nil, l?.week == nil, let cost = l?.cost { chip("COST", String(format: "$%.2f", cost)) }
         if !d.project.isEmpty { chip("PROJECT", d.project + (d.branch.isEmpty ? "" : " (\(d.branch))")) }
+        if !d.diff.isEmpty { chip("CHANGES", d.diff, joined: true) }
     }
 
     static func width(_ s: String, _ f: NSFont) -> CGFloat {

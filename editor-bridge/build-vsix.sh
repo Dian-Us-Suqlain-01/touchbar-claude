@@ -11,7 +11,7 @@ cat > "$STAGE/extension.vsixmanifest" <<'XML'
 <?xml version="1.0" encoding="utf-8"?>
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">
   <Metadata>
-    <Identity Language="en-US" Id="bridge" Version="0.0.1" Publisher="touchbarclaude"/>
+    <Identity Language="en-US" Id="bridge" Version="0.0.2" Publisher="touchbarclaude"/>
     <DisplayName>Touchbar Claude Bridge</DisplayName>
     <Description xml:space="preserve">Lets Touchbar Claude bring a Claude session's terminal tab forward.</Description>
     <Properties><Property Id="Microsoft.VisualStudio.Code.Engine" Value="^1.74.0"/></Properties>

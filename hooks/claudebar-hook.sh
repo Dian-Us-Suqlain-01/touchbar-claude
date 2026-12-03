@@ -69,7 +69,9 @@ fi
 
 events="$HOME/.claude/claudebar/events"
 if [ "$state" = "end" ]; then
-  rm -f "$f" "$HOME/.claude/claudebar/meta/$sid" "$events/$sid" "$HOME/.claude/claudebar/colors/$sid"
+  rm -f "$f" "$HOME/.claude/claudebar/meta/$sid" "$events/$sid" "$HOME/.claude/claudebar/colors/$sid" \
+    "$HOME/.claude/claudebar/asks/$sid" "$HOME/.claude/claudebar/todos/$sid" "$HOME/.claude/claudebar/todos/$sid.json" \
+    "$HOME/.claude/claudebar/git/$sid"
   exit 0
 fi
 
@@ -99,6 +101,43 @@ if [ -n "$kind" ]; then
   mkdir -p "$events" 2>/dev/null
   printf '%s %s\n' "$kind" "$now" > "$events/$sid.tmp" && mv -f "$events/$sid.tmp" "$events/$sid"
 fi
+event=$(field hook_event_name)
+
+# What a permission prompt would be about: the tool and a short summary of its input, saved before
+# every tool runs (the prompt's own notification doesn't say), shown next to Allow / Deny.
+if [ "$event" = "PreToolUse" ] && [ -n "$tool" ]; then
+  case "$tool" in
+    Bash) what=$(field tool_input.command) ;;
+    Edit|MultiEdit|Write|Read|NotebookEdit) what=$(field tool_input.file_path); what=${what##*/} ;;
+    WebFetch) what=$(field tool_input.url) ;;
+    WebSearch) what=$(field tool_input.query) ;;
+    *) what="" ;;
+  esac
+  case "$what" in *"Could not extract"*) what="" ;; esac
+  what=$(printf '%s' "$what" | tr '\n\t' '  ' | cut -c1-90)
+  mkdir -p "$HOME/.claude/claudebar/asks" 2>/dev/null
+  printf '%s %s\n' "$tool" "$what" > "$HOME/.claude/claudebar/asks/$sid.tmp" && mv -f "$HOME/.claude/claudebar/asks/$sid.tmp" "$HOME/.claude/claudebar/asks/$sid"
+fi
+
+if [ "$event" = "PostToolUse" ]; then
+  case "$tool" in
+    # Claude's to-do list, for the progress bar.
+    TodoWrite|TaskCreate|TaskUpdate)
+      printf '%s' "$input" | python3 "$HOME/.claude/claudebar/claudebar-todos.py" >/dev/null 2>&1 || true ;;
+  esac
+fi
+
+# How much the session has changed in git ("+120 -34"), after edits and when Claude finishes.
+case "$event:$tool" in
+  PostToolUse:Edit|PostToolUse:MultiEdit|PostToolUse:Write|PostToolUse:NotebookEdit|Stop:*)
+    if [ -n "$cwd" ]; then
+      stat=$(unset GIT_DIR GIT_WORK_TREE; git -C "$cwd" diff --shortstat HEAD 2>/dev/null)
+      add=$(printf '%s' "$stat" | sed -n 's/.* \([0-9][0-9]*\) insertion.*/\1/p'); del=$(printf '%s' "$stat" | sed -n 's/.* \([0-9][0-9]*\) deletion.*/\1/p')
+      mkdir -p "$HOME/.claude/claudebar/git" 2>/dev/null
+      printf '%s %s\n' "${add:-0}" "${del:-0}" > "$HOME/.claude/claudebar/git/$sid.tmp" && mv -f "$HOME/.claude/claudebar/git/$sid.tmp" "$HOME/.claude/claudebar/git/$sid"
+    fi ;;
+esac
+
 pstate=""; psince=$now; pwork=$now
 if [ -f "$f" ]; then
   read -r pstate psince pwork _rest < "$f"

@@ -113,6 +113,30 @@ Off by default. Turn them on from the menu bar icon → **Sound effects**. They 
 
 <br>
 
+## Answer from the bar (•̀ᴗ•́)و
+
+- **Allow / Deny.** When a session asks for permission, the bar shows what it wants to do (`Bash · npm test`) with **Allow** and **Deny** buttons. Allow presses Enter (Yes) and Deny presses Esc in that session's terminal, after bringing it forward so you see what you answered. Nothing is pressed if the prompt was already answered.
+- **■ Stop.** While Claude works, a Stop button presses Esc in its terminal.
+- Works for Claude Code in Terminal and iTerm2 (needs Accessibility), and in VS Code-style editors (Antigravity, VS Code, Cursor, Windsurf, VSCodium) through the small **Touchbar Claude Bridge** extension that `install.sh` adds. Not for the VS Code chat panel or the Claude app.
+
+## Progress, cost and changes (ง •̀_•́)ง
+
+- **To-do progress.** When Claude keeps a to-do list, the bar shows it while it works: `▰▰▰▱▱ 3/5 · Writing tests`.
+- **This reply's cost.** `$0.12 · 3.1k tokens` while it works and when it's done (from the status line).
+- **Git changes.** `+120 −34` uncommitted lines when Claude finishes, and in the details view.
+
+## Levels and outfits (⌐■_■)
+
+Finished replies (+2 XP), passing tests (+5), commits (+10) and a daily streak (+5 a day in a row) level up your mascot. Level 2 earns a cap, 4 shades, 6 a bow tie and 8 a crown. A nightcap appears after midnight, a coffee in the morning and a party hat on level-up days and every 100th prompt. Your level and streak are on the stats page. **Outfits and levels** in the menu turns it off. To see them all, choose **Preview animation → Outfits**.
+
+## Sounds and trackpad (♪^∇^)
+
+**Sounds** in the menu: turn effects on, pick a pack (Classic, Quiet, Retro, Silly) or choose any macOS sound for each moment. **Trackpad tap when Claude needs you** gives three gentle taps on the Force Touch trackpad (you feel them while a finger rests on it).
+
+## Following your terminal in editors
+
+With the bridge installed, switching terminal tabs in Antigravity or VS Code moves the big mascot to that session, and tapping a buddy shows its terminal tab.
+
 ## Tap and hold (｡- .•)
 
 - **Tap** the bar to jump back to your Claude session.

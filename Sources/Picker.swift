@@ -225,12 +225,32 @@ enum EditorWindows {
     /// `pids` (comma-separated). Does nothing when the bridge isn't installed in that editor, so the
     /// editor doesn't offer to find a missing extension.
     static func showTerminal(pids: String, bundle: String) {
-        guard !pids.isEmpty, let scheme = schemes[bundle], let folder = extensionFolders[bundle] else { return }
-        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("\(folder)/extensions")
-        let installed = (try? FileManager.default.contentsOfDirectory(atPath: dir.path))?
-            .contains { $0.lowercased().hasPrefix("touchbarclaude.bridge-") } ?? false
-        guard installed, let url = URL(string: "\(scheme)://touchbarclaude.bridge/focus?pids=\(pids)") else { return }
+        guard !pids.isEmpty, bridgeInstalled(bundle), let scheme = schemes[bundle],
+              let url = URL(string: "\(scheme)://touchbarclaude.bridge/focus?pids=\(pids)") else { return }
         NSWorkspace.shared.open(url)
+    }
+
+    /// Asks the bridge to press a key ("enter" or "esc") in the terminal whose shell is one of `pids`.
+    static func sendKey(_ key: String, pids: String, bundle: String) {
+        guard !pids.isEmpty, bridgeInstalled(bundle), let scheme = schemes[bundle],
+              let url = URL(string: "\(scheme)://touchbarclaude.bridge/send?pids=\(pids)&key=\(key)") else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    /// The Touchbar Claude Bridge extension is installed in this editor.
+    static func bridgeInstalled(_ bundle: String) -> Bool {
+        guard let folder = extensionFolders[bundle] else { return false }
+        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("\(folder)/extensions")
+        return (try? FileManager.default.contentsOfDirectory(atPath: dir.path))?
+            .contains { $0.lowercased().hasPrefix("touchbarclaude.bridge-") } ?? false
+    }
+
+    /// The editor terminal you were last in (written by the bridge): its shell's pid, and when.
+    static func focusedTerminal() -> (pid: Int, at: Double)? {
+        let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/claudebar/editor-focus")
+        guard let parts = (try? String(contentsOf: url, encoding: .utf8))?.split(whereSeparator: \.isWhitespace),
+              parts.count >= 2, let pid = Int(parts[0]), let at = Double(parts[1]) else { return nil }
+        return (pid, at)
     }
 
     /// Each editor's settings folder name under ~/Library/Application Support.
