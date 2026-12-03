@@ -1301,7 +1301,7 @@ enum Renderer {
         buddyHits = []
         guard !buddies.isEmpty else { return }
         let start = bounds.maxX - 4 - CGFloat(buddies.count) * buddySlot
-        c.setFillColor(CGColor(gray: 1, alpha: 0.15))
+        c.setFillColor(Brightness.gray(0.15))
         c.fill(CGRect(x: start - 5, y: bounds.minY + 5, width: 1, height: bounds.height - 10))
         let s = buddyScale
         for (i, b) in buddies.enumerated() {
@@ -1328,7 +1328,7 @@ enum Renderer {
                     if t >= 3 { p.eyes = .happy; breathe(&p, t) }
                     drawMascot(c, p)
                 case .idle:
-                    c.setAlpha(0.5)                // waiting for a prompt: dimmed
+                    c.setAlpha(Brightness.lift(0.5))   // waiting for a prompt: dimmed
                     var p = Pose()
                     breathe(&p, t); blink(&p, t)
                     drawMascot(c, p)
@@ -1352,7 +1352,7 @@ enum Renderer {
         let sub = NSAttributedString(string: sc.subtitle, attributes: [
             .paragraphStyle: para,
             .font: NSFont.systemFont(ofSize: 12, weight: .regular),
-            .foregroundColor: NSColor(white: 1, alpha: 0.6),
+            .foregroundColor: Brightness.white(0.6),
         ])
         let th = title.size().height
         let y = bounds.midY - th / 2

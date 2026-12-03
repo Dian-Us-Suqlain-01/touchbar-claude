@@ -279,9 +279,9 @@ final class CommandItemView: NSScrubberItemView {
     override func draw(_ dirtyRect: NSRect) {
         guard let cmd = command else { return }
         let box = bounds.insetBy(dx: 0, dy: 0)
-        NSColor(white: 1, alpha: 0.14).setFill()
+        Brightness.white(0.14).setFill()
         NSBezierPath(roundedRect: box, xRadius: 7, yRadius: 7).fill()
-        let s = NSMutableAttributedString(string: "/", attributes: [.font: Self.font, .foregroundColor: NSColor(white: 1, alpha: 0.45)])
+        let s = NSMutableAttributedString(string: "/", attributes: [.font: Self.font, .foregroundColor: Brightness.white(0.45)])
         s.append(NSAttributedString(string: cmd.name, attributes: [.font: Self.font, .foregroundColor: Self.color(cmd.kind)]))
         let sz = s.size()
         s.draw(at: NSPoint(x: box.minX + Self.padding, y: box.midY - sz.height / 2))

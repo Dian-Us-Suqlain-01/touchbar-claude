@@ -70,7 +70,7 @@ struct Picker {
             if case .page = b.action { isTab = true }
             let r = b.rect.insetBy(dx: 1.5, dy: 1)
             // Tabs are outlined by a lighter fill; the current option is orange.
-            c.setFillColor(b.selected ? (isTab ? CGColor(gray: 1, alpha: 0.35) : clay) : CGColor(gray: 1, alpha: isTab ? 0.08 : 0.17))
+            c.setFillColor(b.selected ? (isTab ? Brightness.gray(0.35) : clay) : Brightness.gray(isTab ? 0.08 : 0.17))
             c.addPath(CGPath(roundedRect: r, cornerWidth: 5, cornerHeight: 5, transform: nil))
             c.fillPath()
             let a = NSAttributedString(string: b.title, attributes: [
@@ -342,7 +342,7 @@ enum StretchPrompt {
 
     static func draw(_ c: CGContext, bounds: CGRect) {
         for (r, o) in zip(rects(in: bounds), options) {
-            c.setFillColor(o.minutes == 0 ? CGColor(gray: 1, alpha: 0.12)
+            c.setFillColor(o.minutes == 0 ? Brightness.gray(0.12)
                            : CGColor(srgbRed: 0.85, green: 0.47, blue: 0.34, alpha: 1))
             c.addPath(CGPath(roundedRect: r, cornerWidth: 5, cornerHeight: 5, transform: nil))
             c.fillPath()

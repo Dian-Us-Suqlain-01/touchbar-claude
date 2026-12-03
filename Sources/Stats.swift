@@ -259,15 +259,15 @@ struct ChipRow {
         if joined && !first {
             x += 14
         } else if !first {
-            c.setFillColor(CGColor(gray: 1, alpha: 0.15))
+            c.setFillColor(Brightness.gray(0.15))
             c.fill(CGRect(x: x + 8, y: bounds.minY + 5, width: 1, height: bounds.height - 10))
             x += 17
         }
         first = false
         let vx = x + (pct == nil ? 0 : gaugeWidth + 6)
-        DetailsRenderer.text(label, Self.labelFont, NSColor(white: 1, alpha: 0.45), at: NSPoint(x: x, y: bounds.minY + 1), maxWidth: room)
+        DetailsRenderer.text(label, Self.labelFont, Brightness.white(0.45), at: NSPoint(x: x, y: bounds.minY + 1), maxWidth: room)
         if let pct { DetailsRenderer.gauge(c, x: x, y: bounds.minY + 18, pct: pct, width: gaugeWidth) }
-        DetailsRenderer.text(value, Self.valueFont, NSColor(white: 1, alpha: dim ? 0.55 : 1),
+        DetailsRenderer.text(value, Self.valueFont, Brightness.white(dim ? 0.55 : 1),
                              at: NSPoint(x: vx, y: bounds.minY + 13), maxWidth: room - (vx - x))
         x += min(room, ceil(max(w(label, Self.labelFont), vx - x + w(value, Self.valueFont))))
     }

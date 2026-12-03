@@ -193,18 +193,18 @@ enum DetailsRenderer {
     /// With no session running: what the next one will start with.
     static func drawNext(_ c: CGContext, bounds: CGRect) {
         let x = bounds.minX + 54
-        text("NEXT SESSION ▾", labelFont, NSColor(white: 1, alpha: 0.45), at: NSPoint(x: x, y: bounds.minY + 1))
+        text("NEXT SESSION ▾", labelFont, Brightness.white(0.45), at: NSPoint(x: x, y: bounds.minY + 1))
         let model = Choice.model.next.map(Choice.title) ?? "Default model"
         let effort = Choice.effort.next.map { Choice.title($0) + " effort" } ?? "default effort"
         text(model + " · " + effort, valueFont, .white, at: NSPoint(x: x, y: bounds.minY + 13))
-        text("Tap here to start Claude", NSFont.systemFont(ofSize: 12), NSColor(white: 1, alpha: 0.6),
+        text("Tap here to start Claude", NSFont.systemFont(ofSize: 12), Brightness.white(0.6),
              at: NSPoint(x: bounds.minX + nextChipEnd + 20, y: bounds.midY - 8))
     }
 
     static func draw(_ c: CGContext, bounds: CGRect, details d: SessionDetails?, limits l: Limits?) {
         var x = bounds.minX + 54
         guard let d, d != SessionDetails() else {
-            text("No details for this session yet", NSFont.systemFont(ofSize: 12), .init(white: 1, alpha: 0.6),
+            text("No details for this session yet", NSFont.systemFont(ofSize: 12), Brightness.white(0.6),
                  at: NSPoint(x: x, y: bounds.midY - 8))
             return
         }
@@ -216,13 +216,13 @@ enum DetailsRenderer {
             if joined && !first {   // same group as the previous one: no divider
                 x += 14
             } else if !first {
-                c.setFillColor(CGColor(gray: 1, alpha: 0.15))
+                c.setFillColor(Brightness.gray(0.15))
                 c.fill(CGRect(x: x + 8, y: bounds.minY + 5, width: 1, height: bounds.height - 10))
                 x += 17
             }
             first = false
             let vx = x + (pct == nil ? 0 : gaugeWidth + 6)
-            text(label, labelFont, NSColor(white: 1, alpha: 0.45), at: NSPoint(x: x, y: bounds.minY + 1), maxWidth: room)
+            text(label, labelFont, Brightness.white(0.45), at: NSPoint(x: x, y: bounds.minY + 1), maxWidth: room)
             if let pct { gauge(c, x: x, y: bounds.minY + 18, pct: pct, width: gaugeWidth) }
             text(value, valueFont, .white, at: NSPoint(x: vx, y: bounds.minY + 13), maxWidth: room - (vx - x))
             x += min(room, ceil(max(width(label, labelFont), vx - x + width(value, valueFont))))
@@ -262,7 +262,7 @@ enum DetailsRenderer {
 
     static func gauge(_ c: CGContext, x: CGFloat, y: CGFloat, pct: Double, width w: CGFloat = 32) {
         let h: CGFloat = 6
-        c.setFillColor(CGColor(gray: 1, alpha: 0.18))
+        c.setFillColor(Brightness.gray(0.18))
         c.fill(CGRect(x: x, y: y, width: w, height: h))
         let p = min(1, max(0, pct))
         let color: CGColor = p < 0.6 ? CGColor(srgbRed: 0.55, green: 0.82, blue: 0.49, alpha: 1)

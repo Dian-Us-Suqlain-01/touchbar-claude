@@ -1441,6 +1441,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         let sound = menu.addItem(withTitle: "Sound effects", action: #selector(toggleSound(_:)), keyEquivalent: "")
         sound.target = self
         sound.state = SoundFX.enabled ? .on : .off
+        let bright = menu.addItem(withTitle: "Brighter display", action: #selector(toggleBright(_:)), keyEquivalent: "")
+        bright.target = self
+        bright.state = Brightness.on ? .on : .off
         let follow = menu.addItem(withTitle: "Follow the window you're in", action: #selector(toggleFollow(_:)), keyEquivalent: "")
         follow.target = self
         follow.state = StatusModel.followsFocus ? .on : .off
@@ -1505,6 +1508,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     @objc private func toggleRun(_ sender: NSMenuItem) {
         runCommands.toggle()
         sender.state = runCommands ? .on : .off
+    }
+
+    @objc private func toggleBright(_ sender: NSMenuItem) {
+        Brightness.on.toggle()
+        sender.state = Brightness.on ? .on : .off
+        model.wake()                    // redraw now, even if the mascot is resting
     }
 
     @objc private func toggleSound(_ sender: NSMenuItem) {
